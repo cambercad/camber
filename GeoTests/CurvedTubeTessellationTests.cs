@@ -5,16 +5,16 @@ using Xunit.Abstractions;
 
 namespace GeoTests;
 
-public class BikeTubeTessellationTests(ITestOutputHelper output)
+public class CurvedTubeTessellationTests(ITestOutputHelper output)
 {
     [Theory]
     [InlineData(.2)]
     [InlineData(.05)]
-    public void DownTubeLoftRespectsInteriorDeviationAndSmoothNormals(double deviation)
+    public void TubeLoftRespectsInteriorDeviationAndSmoothNormals(double deviation)
     {
-        var api = new GeoAPI(new Box3D(new Vec3D(-420,-300,-50),new Vec3D(1420,300,1120)),deviation);
-        Vec3D[] centers = [new(404,0,267),new(475,0,360),new(685,0,585),new(831,0,725)];
-        double[] depths = [23,34,32,27], widths = [26,29,25,24];
+        var api = new GeoAPI(new Box3D(new Vec3D(-100,-100,-100),new Vec3D(550,100,650)),deviation);
+        Vec3D[] centers = [new(0,0,0),new(85,0,105),new(280,0,310),new(430,0,490)];
+        double[] depths = [21,33,30,26], widths = [25,31,26,23];
         var sections = new List<PlotterSketcherCoordSys>();
         for(int i=0;i<centers.Length;i++)
         {

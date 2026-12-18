@@ -338,7 +338,27 @@ def main():
     parser.add_argument("--no-render", action="store_true", help="skip the image capture")
     parser.add_argument("--detail", action="store_true", help="open the bare universal joint")
     parser.add_argument("--obj", action="store_true", help="save the complete assembly as one named-object OBJ")
+    parser.add_argument("--cached-view", action="store_true",
+                        help="reuse a binary viewer scene; skips image and OBJ export")
     args = parser.parse_args()
+
+    if args.cached_view:
+        if args.obj or args.no_show:
+            parser.error("--cached-view opens the viewer and cannot export OBJ")
+
+        def build_for_view():
+            assembly, solids, _, _ = build(args.extended, args.cutaway)
+            return build_joint_detail(solids) if args.detail else assembly
+
+        scene = camber.cached_scene(
+            build_for_view,
+            sources=[__file__, *(os.path.join(_HERE, name) for name in
+                                ("parts.py", "assumptions.py"))],
+            params={"extended": args.extended, "cutaway": args.cutaway,
+                    "detail": args.detail})
+        camber.show(scene, title="Camber — DEMA 67991 PTO reconstruction",
+                    colors=COLORS, checker=False)
+        return
 
     start = time.perf_counter()
     assembly, solids, occurrences, solution = build(args.extended, args.cutaway)

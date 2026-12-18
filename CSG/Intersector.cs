@@ -176,25 +176,17 @@ namespace CSG
         // Only works if p is exactly on the plane defined by a,b,c
         public static Rat3Hybrid ComputeBarycentricCoordinates(Rat3Hybrid p, Rat3Hybrid a, Rat3Hybrid b, Rat3Hybrid c)
         {
-            // Normal of the triangle (no normalization needed)
             var n = Rat3Hybrid.Cross(b - a, c - a);
-
-            // Denominator (proportional to 2 * area of ABC)
-            var denom = Rat3Hybrid.Dot(n, n);  
-
-            // Numerators (signed sub-areas, same normal projection)
+            var denom = Rat3Hybrid.Dot(n, n);
             var u = Rat3Hybrid.Dot(Rat3Hybrid.Cross(b - p, c - p), n);
             var v = Rat3Hybrid.Dot(Rat3Hybrid.Cross(c - p, a - p), n);
             var w = denom - u - v;
-
             var result = new Rat3Hybrid(u / denom, v / denom, w / denom);
-
 #if DEBUG
             var debug = result.X * a + result.Y * b + result.Z * c;
             if (debug != p)
                 throw new Exception();
 #endif
-
             return result;
         }
 

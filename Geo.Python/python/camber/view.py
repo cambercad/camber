@@ -903,7 +903,10 @@ def _draw_parts_tab(ui, part_names, hidden_parts):
         if len(hidden_parts) != before:
             changed = True
     ui.Separator()
-    for i, name in enumerate(part_names):
+    first, last = ui.ListClipper(len(part_names), 24)
+    ui.SkipRows(first, 24)
+    for i in range(first, last):
+        name = part_names[i]
         visible = name not in hidden_parts
         toggled, value = ui.Checkbox("{0}##part{1}".format(name, i), visible)
         if toggled:
@@ -912,6 +915,7 @@ def _draw_parts_tab(ui, part_names, hidden_parts):
                 hidden_parts.discard(name)
             else:
                 hidden_parts.add(name)
+    ui.SkipRows(len(part_names) - last, 24)
     return changed
 
 
@@ -1376,7 +1380,7 @@ def _cad_zoom(ps, ui, io, wheel):
     pos, center, look, up, right = _cad_frame(ps)
     if pos is None:
         return
-    factor = math.pow(0.85, wheel)
+    factor = math.pow(0.85, -wheel)
     hit = _zoom_anchor(ps, io, pos, center, look)
     if _is_ortho(ps):
         ps.set_vertical_fov_degrees(min(170.0, max(1.0, _view_fov_deg(ps) * factor)))

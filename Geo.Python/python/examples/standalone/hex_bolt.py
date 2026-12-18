@@ -4,6 +4,7 @@ Geometry is in metres (M10 × 35 mm shank). Thread cutter sizes (0.002, 0.001, �
 are those metre constants, not millimetres.
 """
 import math
+import time
 
 from camber import BOOLEAN_SUBTRACT, BOOLEAN_UNION, Frame, Part, vec3
 
@@ -69,7 +70,10 @@ def create_hex_head_bolt(part, designation, shank_length_m, max_deviation, name=
         name = thread_key + "_hex_bolt"
 
     d_m = nominal_mm * MM_TO_M
-    shank_radius = 0.5 * d_m + 0.5 * SHANK_OVERSIZE_D_M
+    d_maj, pitch = metric_thread_m(thread_key)
+    # Same radius as the thread crest (outer point of the 60° profile).
+    h = (math.sqrt(3.0) / 2.0) * pitch
+    shank_radius = 0.5 * d_maj + 0.125 * h - pitch / 16.0
     L = float(shank_length_m)
     k = k_mm * MM_TO_M
     s = s_mm * MM_TO_M
@@ -84,12 +88,6 @@ def create_hex_head_bolt(part, designation, shank_length_m, max_deviation, name=
     axis = Frame(vec3(0, 0, 0))
     shank = part.cylinder(axis, shank_radius, L + part_overlap, name=name + "_shank", max_deviation=max_deviation)
 
-    washer_h = max(0.22 * d_m, 0.55 * MM_TO_M)
-    washer = part.cylinder(
-        Frame(vec3(0, 0, L - washer_h)), 0.25 * s, washer_h + part_overlap,
-        name=name + "_washer", max_deviation=max_deviation,
-    )
-
     hex_sketch = part.sketch(frame=Frame(vec3(0, 0, L - part_overlap)), name=name + "_head_profile")
     for i in range(6):
         t0 = i * (math.pi / 3.0)
@@ -100,12 +98,7 @@ def create_hex_head_bolt(part, designation, shank_length_m, max_deviation, name=
         )
     head = hex_sketch.extrude(k + part_overlap, name=name + "_head", max_deviation=max_deviation)
 
-    body = part.boolean(
-        part.boolean(shank, washer, BOOLEAN_UNION, name=name + "_u1"),
-        head,
-        BOOLEAN_UNION,
-        name=name + "_u2",
-    )
+    body = part.boolean(shank, head, BOOLEAN_UNION, name=name + "_body")
 
     r_flat_top = 0.5 * s * 0.96
     chamfer_depth = clamp(0.32 * k, 0.12 * k, 0.85 * k)
@@ -135,7 +128,7 @@ def create_hex_head_bolt(part, designation, shank_length_m, max_deviation, name=
         tip_chamfer_axial = 0.45 * shank_radius
     r_tip_clear = shank_radius + max(0.5 * MM_TO_M, 0.05 * d_m)
     z_tip_lo = -max(0.15 * MM_TO_M, 0.04 * tip_chamfer_axial)
-    tip_chamfer_sketch = part.sketch(frame=bolt_revolve_meridian_frame(vec3(0, 0, 0)), name=name + "_tip_chamfer_cutter")
+    tip_chamfer_sketch = part.sketch(frame=meridian, name=name + "_tip_chamfer_cutter")
     t_a = (z_tip_lo, 0)
     t_b = (z_tip_lo, r_tip_clear)
     t_c = (tip_chamfer_axial, r_tip_clear)
@@ -155,17 +148,29 @@ def create_hex_head_bolt(part, designation, shank_length_m, max_deviation, name=
         name=name + "_tipChamfer",
     )
 
-    thread_axis_cs = Frame(vec3(0, 0, L), x=(0, 1, 0), y=(1, 0, 0), z=(0, 0, -1))
-    d_maj, pitch = metric_thread_m(thread_key)
+    # Washer face: larger than the crest, smaller than the hex across flats,
+    # so the hex corners overhang and do not scratch the mating part.
+    # Union last. No chamfer that turns the shank below the crest.
+    washer_h = 0.7 * MM_TO_M
+    washer_r = 0.45 * s
+    z_washer = L - washer_h
+    thread_axis_cs = Frame(vec3(0, 0, z_washer), x=(0, 1, 0), y=(1, 0, 0), z=(0, 0, -1))
     thread_negative = part.create_metric_thread_for_bolt_negative(
-        thread_axis_cs, d_maj, pitch, L, name=name + "_threadNeg",
+        thread_axis_cs, d_maj, pitch, max(z_washer, 2.0 * pitch), name=name + "_threadNeg",
         max_deviation=max_deviation, right_handed=True, outer_radius=shank_radius + 0.002,
     )
-    return part.boolean(with_tip, thread_negative, BOOLEAN_SUBTRACT, name=name)
+    threaded = part.boolean(with_tip, thread_negative, BOOLEAN_SUBTRACT, name=name + "_threaded")
+    washer = part.cylinder(
+        Frame(vec3(0, 0, z_washer)), washer_r, washer_h + part_overlap,
+        name=name + "_washer_face", max_deviation=max_deviation,
+    )
+    return part.boolean(threaded, washer, BOOLEAN_UNION, name=name)
 
 
 if __name__ == "__main__":
     part = Part(vec3(-0.5), vec3(0.5), tolerance=max_dev)
+    t0 = time.perf_counter()
     bolt = create_hex_head_bolt(part, metric_designation, shank_length_m, max_dev)
-    print(metric_designation, bolt)
-    bolt.show(title="camber {0} hex bolt".format(metric_designation))
+    build_s = time.perf_counter() - t0
+    print(metric_designation, bolt, "{0:.2f}s".format(build_s))
+    bolt.show(title="camber {0} hex bolt — {1:.2f}s".format(metric_designation, build_s))

@@ -289,7 +289,7 @@ namespace CSG
 
             var left = GetNormal(triangles[triId1], newPoints);
             var right = GetNormal(triangles[triId2], newPoints);
-            return Rat3Hybrid.Cross(left, right) == Rat3Hybrid.Zero;
+            return Rat3Hybrid.AreParallel(in left, in right);
         }
 
         private static int TrianglesAreCoplanarEncoded(int i, TriangleAdjacency adj, List<Tri> triangles, NewPointCreator newPoints)
@@ -396,36 +396,41 @@ namespace CSG
             List<int> map = null, List<List<IntersectionSegmentEx>> intersectionStrips = null,
             Action<BooleanFragments> classifiedFragments = null, bool retainExteriorTrimCaps = false)
         {
-            NewPointCreator newPoints = new NewPointCreator();
-            int[] mapA = new int[pointsA.Count];
-            for (int i = 0; i < pointsA.Count; ++i)
+            NewPointCreator newPoints = NewPointCreator.Rent();
+            try
             {
-                bool isDuplicate;
-                mapA[i] = newPoints.GetIndex(pointsA[i], out isDuplicate);             
+                int[] mapA = new int[pointsA.Count];
+                for (int i = 0; i < pointsA.Count; ++i)
+                {
+                    bool isDuplicate;
+                    mapA[i] = newPoints.GetIndex(pointsA[i], out isDuplicate);
 
-                if (map != null)
-                    map.Add(mapA[i]);
+                    if (map != null)
+                        map.Add(mapA[i]);
+                }
+
+                int[] mapB = new int[pointsB.Count];
+                for (int i = 0; i < pointsB.Count; ++i)
+                {
+                    bool isDuplicate;
+                    mapB[i] = newPoints.GetIndex(pointsB[i], out isDuplicate);
+
+                    if (map != null)
+                        map.Add(mapB[i]);
+                }
+
+                newPoints.EndInitialize();
+
+                var mappedTrianglesA = GetMapped(mapA, trianglesA);
+                var mappedTrianglesB = GetMapped(mapB, trianglesB);
+
+                return Resolve(op, newPoints, mappedTrianglesA, mappedTrianglesB, out resultPoints, out resultTriangles,
+                    out sourceTriangleIndex, intersectionStrips, classifiedFragments, retainExteriorTrimCaps);
             }
-
-            int[] mapB = new int[pointsB.Count];
-            for (int i = 0; i < pointsB.Count; ++i)
+            finally
             {
-                bool isDuplicate;
-                mapB[i] = newPoints.GetIndex(pointsB[i], out isDuplicate);        
-
-                if (map != null)
-                    map.Add(mapB[i]);
+                NewPointCreator.Return(newPoints);
             }
-
-            newPoints.EndInitialize();
-
-            var mappedTrianglesA = GetMapped(mapA, trianglesA);
-            var mappedTrianglesB = GetMapped(mapB, trianglesB);
-
-            var res = Resolve(op, newPoints, mappedTrianglesA, mappedTrianglesB, out resultPoints, out resultTriangles, 
-                out sourceTriangleIndex, intersectionStrips, classifiedFragments, retainExteriorTrimCaps);
-
-            return res;
         }
 
         private static List<Tri> GetMapped(int[] map, List<Tri> input)

@@ -15,6 +15,7 @@ venv/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+.camber-cache/
 .coverage
 htmlcov/
 
@@ -48,16 +49,25 @@ Desktop.ini
 # IDE
 .idea/
 
-# Generated example renders
+# Generated example renders and exports
 /output/
-# Local engineering model examples are kept in the workspace, not the repo.
-Geo.Python/python/examples/engineering_models/
+/out/
+Geo.Python/python/out/
+
+# Private models and their local tests must stay out of any checkout's index.
+/Geo.Python/python/examples/engineering_models/
+/Geo.Python/python/examples/angle_grinder/
+/Geo.Python/python/tests/conftest.py
+/Geo.Python/python/tests/test_angle_grinder_example.py
+/Geo.Python/python/tests/test_racing_*.py
+/Geo.Python/python/tests/test_uniform_tooth_heads.py
+
 # Large, regenerable export; keep the PTO source model and previews tracked.
 Geo.Python/python/examples/pto_shaft/pto_shaft.obj
-Geo.Python/python/examples/angle_grinder/
-Geo.Python/python/tests/conftest.py
-Geo.Python/python/tests/test_angle_grinder_example.py
-Geo.Python/python/tests/test_racing_*.py
-Geo.Python/python/tests/test_uniform_tooth_heads.py
 Geo.Python/_workflow_audit/
 .test-tmp/
+.venv-*/
+Geo.Python/_wheel_stage_braille/
+Geo.Python/local_curve_wheels/
+Geo.Python/python/tests/tmp*/
+studies/

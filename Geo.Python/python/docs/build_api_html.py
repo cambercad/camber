@@ -6,6 +6,7 @@ import argparse
 import html
 import inspect
 import os
+from pathlib import Path
 import sys
 import types
 
@@ -43,10 +44,15 @@ SECTIONS = [
         "RayHit", "triangulate", "signed_area", "is_ccw", "point_in_polygon",
         "convex_hull", "tessellate_bezier", "text_outlines",
     ]),
-    ("Viewer", ["show", "render_views"]),
+    ("Viewer", ["show", "render_views", "render_image", "get_backend", "cached_scene"]),
+    ("Modeling workspace", ["modeling", "load_component"]),
     ("Diagnostics", ["set_progress_log", "progress_log_enabled"]),
     ("Constants", ["BOOLEAN_UNION", "BOOLEAN_SUBTRACT", "BOOLEAN_INTERSECT"]),
 ]
+
+# Modules can expose implementation classes and imported names. List only
+# documented entry points, not everything reachable through the module.
+MODULE_MEMBERS = {"modeling": ("open",)}
 
 
 CONST_DOCS = {
@@ -61,6 +67,7 @@ FACTORY_HEAD = {
     "Sketch": "Sketch  # Part.sketch / Part.sketch(..., constrained=True)",
     "Solid": "Solid  # Sketch.extrude / Part.union / Part.subtract",
     "Surface": "Surface  # Part.loft_surface / open mesh import",
+    "Section": "Section  # section(obj, plane=\"XY\", offset=0)",
     "SketchCurve": "SketchCurve  # Sketch.add_line / add_circle / add_arc",
     "ProjectedSketch": "ProjectedSketch  # Sketch.project_onto",
     "Curve3D": "Curve3D  # Curve3D.line / arc / circle / helix / spiral / Hermite / sampled / torus_knot",
@@ -70,7 +77,7 @@ FACTORY_HEAD = {
     "AssemblyPointDatum": "AssemblyPointDatum  # AssemblyPart.point / point_at",
     "AssemblyAxisDatum": "AssemblyAxisDatum  # AssemblyPart.axis / axis_at",
     "AssemblyPlaneDatum": "AssemblyPlaneDatum  # AssemblyPart.plane / plane_at",
-    "RayHit": "RayHit  # Solid.raycast",
+    "RayHit": "RayHit  # Solid.raycast / Section.raycast",
     "cqcompat.Sketch": "cqcompat.Sketch  # Workplane.sketch",
 }
 
@@ -112,9 +119,9 @@ def signature_of(fn, drop_self=True):
     except (TypeError, ValueError):
         return "()"
     parts = []
-    for name, p in sig.parameters.items():
-        if drop_self and name in ("self", "cls"):
-            continue
+    params = [p for p in sig.parameters.values() if not (drop_self and p.name in ("self", "cls"))]
+    for i, p in enumerate(params):
+        name = p.name
         piece = name
         if p.kind == inspect.Parameter.VAR_POSITIONAL:
             piece = "*" + name
@@ -131,6 +138,10 @@ def signature_of(fn, drop_self=True):
         if default is not None:
             piece += "=" + default
         parts.append(piece)
+        if p.kind == inspect.Parameter.POSITIONAL_ONLY and (
+            i == len(params) - 1 or params[i + 1].kind != inspect.Parameter.POSITIONAL_ONLY
+        ):
+            parts.append("/")
     ret = fmt_anno(sig.return_annotation)
     tail = ")" if not ret else ") -> " + ret
     return "(" + ", ".join(parts) + tail
@@ -206,70 +217,57 @@ def describe_value(name, obj):
         return "class", first_paragraph(inspect.getdoc(obj)), signature_of(obj)
     if inspect.isfunction(obj) or inspect.ismethod(obj):
         return "function", first_paragraph(inspect.getdoc(obj)), signature_of(obj, drop_self=True)
+    if inspect.ismodule(obj):
+        return "module", first_paragraph(inspect.getdoc(obj)), None
+    if name == "render.VIEWS":
+        return "const", "Preset view names and their (direction, up) vectors for render_views.", None
     return "const", CONST_DOCS.get(name, ""), repr(obj)
 
 
-def collect():
-    catalog = []
-    exported = dict((name, getattr(camber, name)) for name in camber.__all__)
-    for title, names in SECTIONS:
-        items = []
-        for name in names:
-            obj = exported[name]
-            kind, doc, sig = describe_value(name, obj)
-            entry = {
-                "name": name,
-                "kind": kind,
-                "doc": doc,
-                "sig": sig,
-                "members": [],
-            }
-            if inspect.isclass(obj) and name != "EntityName":
-                if name in FACTORY_HEAD:
-                    entry["sig"] = None
-                    entry["head"] = FACTORY_HEAD[name]
-                for mk, mn, mt, raw in class_members(obj):
-                    entry["members"].append({
-                        "kind": mk,
-                        "name": mn,
-                        "sig": member_sig(mk, mn, mt, raw, name),
-                        "doc": member_doc(mk, mn, mt, raw),
-                        "group": getattr(mt, "__api_group__", "Properties" if mk == "prop" else
-                                         "Operators" if mk == "op" else "Other"),
-                    })
-            items.append(entry)
-        catalog.append((title, items))
+def describe_entry(name, obj):
+    kind, doc, sig = describe_value(name, obj)
+    entry = {"name": name, "kind": kind, "doc": doc, "sig": sig, "members": []}
+    if kind == "class":
+        if name in FACTORY_HEAD:
+            entry["sig"] = None
+            entry["head"] = FACTORY_HEAD[name]
+        for mk, mn, mt, raw in class_members(obj):
+            entry["members"].append({
+                "kind": mk,
+                "name": mn,
+                "sig": member_sig(mk, mn, mt, raw, name),
+                "doc": member_doc(mk, mn, mt, raw),
+                "group": getattr(mt, "__api_group__", {"prop": "Properties", "op": "Operators"}.get(mk, "Other")),
+            })
+    elif kind == "module":
+        for member in MODULE_MEMBERS[name]:
+            target = getattr(obj, member)
+            entry["members"].append({
+                "kind": "method",
+                "name": member,
+                "sig": f"{name}.{member}{signature_of(target)}",
+                "doc": first_paragraph(inspect.getdoc(target)),
+                "group": "Functions",
+            })
+    return entry
 
-    cq_items = []
-    for name in cqcompat.__all__:
-        obj = getattr(cqcompat, name)
-        kind, doc, sig = describe_value(name, obj)
-        entry = {
-            "name": "cqcompat." + name,
-            "kind": kind,
-            "doc": doc,
-            "sig": sig,
-            "members": [],
-        }
-        if inspect.isclass(obj):
-            if entry["name"] in FACTORY_HEAD:
-                entry["sig"] = None
-                entry["head"] = FACTORY_HEAD[entry["name"]]
-            for mk, mn, mt, raw in class_members(obj):
-                if mn == "__init__":
-                    if entry["name"] not in FACTORY_HEAD:
-                        entry["sig"] = signature_of(mt)
-                    continue
-                entry["members"].append({
-                    "kind": mk,
-                    "name": mn,
-                    "sig": member_sig(mk, mn, mt, raw, name),
-                    "doc": member_doc(mk, mn, mt, raw),
-                    "group": getattr(mt, "__api_group__", "Properties" if mk == "prop" else
-                                     "Operators" if mk == "op" else "Other"),
-                })
-        cq_items.append(entry)
-    catalog.append(("CadQuery compat", cq_items))
+
+def collect():
+    exported = dict((name, getattr(camber, name)) for name in camber.__all__)
+    listed = [name for _, names in SECTIONS for name in names]
+    missing = sorted(exported.keys() - set(listed))
+    stale = sorted(set(listed) - exported.keys())
+    duplicates = sorted(name for name in set(listed) if listed.count(name) > 1)
+    if missing or stale or duplicates:
+        raise ValueError(f"API reference groups: missing={missing}, stale={stale}, duplicates={duplicates}")
+    catalog = [(title, [describe_entry(name, exported[name]) for name in names])
+               for title, names in SECTIONS]
+    for title, prefix, module in (("Render tools", "render", camber.render),
+                                  ("CadQuery compatibility", "cqcompat", cqcompat)):
+        catalog.append((title, [
+            describe_entry(f"{prefix}.{name}", getattr(module, name))
+            for name in module.__all__ if exported.get(name) is not getattr(module, name)
+        ]))
     return catalog
 
 
@@ -301,8 +299,8 @@ def render(catalog):
                     head = item["name"] + item["sig"]
                 elif kind == "class" and item["sig"]:
                     head = item["name"] + item["sig"]
-                elif kind == "const":
-                    head = item["name"] + " = " + (item["sig"] or "")
+                elif kind == "const" and item["sig"]:
+                    head = item["name"] + " = " + item["sig"]
             item_search = " ".join([
                 item["name"], kind, head, item["doc"] or "",
             ]).lower()
@@ -555,17 +553,20 @@ def main():
         default=os.path.join(HERE, "camber-api.html"),
         help="output HTML path",
     )
+    parser.add_argument("--check", action="store_true", help="verify the checked-in pages without writing them")
     args = parser.parse_args()
-    page = render(collect())
-    out = os.path.abspath(args.output)
-    with open(out, "w", encoding="utf-8") as f:
-        f.write(page)
-    print(out)
     from build_naming_html import render_naming
-    naming_out = os.path.join(os.path.dirname(out), "camber-naming.html")
-    with open(naming_out, "w", encoding="utf-8") as f:
-        f.write(render_naming(render))
-    print(naming_out)
+
+    out = Path(args.output).resolve()
+    pages = [(out, render(collect())),
+             (out.with_name("camber-naming.html"), render_naming(render))]
+    for path, content in pages:
+        if args.check:
+            if not path.is_file() or path.read_text(encoding="utf-8") != content:
+                parser.exit(1, f"{path.name} is stale; run build_api_html.py to regenerate it.\n")
+        else:
+            path.write_text(content, encoding="utf-8")
+            print(path)
 
 
 if __name__ == "__main__":

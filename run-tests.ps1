@@ -32,8 +32,17 @@ Write-Host ""
 Write-Host "== Python (unittest) ==" -ForegroundColor Cyan
 $python = Find-Python
 $pythonDir = Join-Path $root "Geo.Python\python"
+$pythonTestsDir = Join-Path $pythonDir "tests"
+$testTempDir = Join-Path $root "Geo.Python\obj\test-tmp"
+$null = New-Item -ItemType Directory -Path $testTempDir -Force
+$previousTemp = $env:TEMP
+$previousTmp = $env:TMP
 $env:CAMBER_PROGRESS = "0"
-$env:PYTHONPATH = $pythonDir
+$env:TEMP = $testTempDir
+$env:TMP = $testTempDir
+# Some GUI tests share setup helpers by importing sibling test modules by their
+# filename. Keep both the package root and test directory importable.
+$env:PYTHONPATH = "$pythonDir$([IO.Path]::PathSeparator)$pythonTestsDir"
 $testModules = @(& git -C $root ls-files --cached --others --exclude-standard -- "Geo.Python/python/tests/test_*.py" |
     Where-Object { Test-Path (Join-Path $root $_) } |
     ForEach-Object { $_ -replace '^Geo\.Python/python/', '' -replace '/', '.' -replace '\.py$', '' })
@@ -52,6 +61,8 @@ if ($python -is [array]) {
 }
 } finally {
     Pop-Location
+    if ($null -eq $previousTemp) { Remove-Item Env:TEMP -ErrorAction SilentlyContinue } else { $env:TEMP = $previousTemp }
+    if ($null -eq $previousTmp) { Remove-Item Env:TMP -ErrorAction SilentlyContinue } else { $env:TMP = $previousTmp }
 }
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 

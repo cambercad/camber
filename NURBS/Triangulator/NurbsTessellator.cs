@@ -738,7 +738,8 @@ namespace NURBS
         private static int Compare(PosNorUV a, PosNorUV b) { return a.UV.X == b.UV.X ? a.UV.Y.CompareTo(b.UV.Y) : a.UV.X.CompareTo(b.UV.X); }
 
         private static List<PosNorUV> BSurfaceInsertionPoints(NurbsSurfaceData surface, out List<BSurfaceInfo> surfaceInfos,
-            double approxTolerance = 5e-2, double eps = 1e-12, double maxSpanU = 1.0, double maxSpanV = 1.0)
+            double approxTolerance = 5e-2, double eps = 1e-12, double maxSpanU = 1.0, double maxSpanV = 1.0,
+            bool closedU = false, bool closedV = false)
         {
             surfaceInfos = new List<BSurfaceInfo>();
             List<PosNorUV> uvPoints = new List<PosNorUV>();
@@ -761,9 +762,16 @@ namespace NURBS
             };
             List<Task> tasks = new List<Task>();
             /*List<BSurfaceInfo>*/
-            BSurfaceInsertionPoints(surface, info, 0, 3/*5*/, approxTolerance, eps, uvPoints, surfaceInfos, tasks, maxSpanU, maxSpanV);
+            BSurfaceInsertionPoints(surface, info, 0, 3/*5*/, approxTolerance, eps, uvPoints, surfaceInfos, tasks, maxSpanU, maxSpanV, closedU, closedV);
             for (int i = 0; i < tasks.Count; ++i)
                 tasks[i].Wait();
+            // U=0 and U=1 are one edge. Its V samples have to be one set, or the
+            // two copies of that edge are different polylines. Positions of the
+            // new corners are evaluated from the original surface afterwards.
+            if (closedU)
+                UnifyIdentifiedEdge(surface, surfaceInfos, uvPoints, identifyU: true);
+            if (closedV)
+                UnifyIdentifiedEdge(surface, surfaceInfos, uvPoints, identifyU: false);
             //}
             //else
             //{
@@ -1235,7 +1243,8 @@ namespace NURBS
         //}
 
         private static void BSurfaceInsertionPoints(NurbsSurfaceData surface, BSurfaceInfo info, int depth, int splitDepth, double approxTolerance, double eps,
-            List<PosNorUV> uvPoints, List<BSurfaceInfo> surfaceInfos, List<Task> tasks, double maxSpanU, double maxSpanV)
+            List<PosNorUV> uvPoints, List<BSurfaceInfo> surfaceInfos, List<Task> tasks, double maxSpanU, double maxSpanV,
+            bool closedU, bool closedV)
         {
             Stack<SplitterStackItem> stack = new Stack<SplitterStackItem>();
             stack.Push(new SplitterStackItem(surface, info, depth));
@@ -1265,7 +1274,11 @@ namespace NURBS
 
 
                 bool flat = TestFlat(surface, ref info, approxTolerance, eps, maxSpanU, maxSpanV);
-                if (flat)
+                // A leaf that still contains both copies of a closed edge has
+                // identical corners and its triangles have no area.
+                bool spansClosedU = closedU && info.MinU == 0 && info.MaxU == 1;
+                bool spansClosedV = closedV && info.MinV == 0 && info.MaxV == 1;
+                if (flat && !spansClosedU && !spansClosedV)
                 {
                     lock (uvPoints)
                     {
@@ -1295,11 +1308,13 @@ namespace NURBS
                     // Isolate authored knot spans before midpoint refinement.
                     // Otherwise a non-dyadic corner is bracketed by many tiny
                     // cells, despite being an exact available split location.
-                    double? knotU = InteriorKnotSplit(surface.Knotu);
-                    double? knotV = InteriorKnotSplit(surface.Knotv);
-                    bool splitU = knotU.HasValue || (!knotV.HasValue &&
-                        (!info.FlatU && (info.FlatV || info.MaxU - info.MinU >= info.MaxV - info.MinV)));
-                    double splitParameter = (splitU ? knotU : knotV) ?? .5;
+                    bool forceSeamU = spansClosedU;
+                    bool forceSeamV = !forceSeamU && spansClosedV;
+                    double? knotU = forceSeamU || forceSeamV ? null : InteriorKnotSplit(surface.Knotu);
+                    double? knotV = forceSeamU || forceSeamV ? null : InteriorKnotSplit(surface.Knotv);
+                    bool splitU = forceSeamU || (!forceSeamV && (knotU.HasValue || (!knotV.HasValue &&
+                        (!info.FlatU && (info.FlatV || info.MaxU - info.MinU >= info.MaxV - info.MinV)))));
+                    double splitParameter = forceSeamU || forceSeamV ? .5 : (splitU ? knotU : knotV) ?? .5;
 
                     BSurfaceInfo l, r;
                     NurbsSurfaceData lower, upper;
@@ -1348,6 +1363,75 @@ namespace NURBS
                     stack.Push(new SplitterStackItem(lower, l, depth + 1));
                 }
             }
+        }
+
+        /// <summary>
+        /// Patches that touch an identified parameter edge carry one shared
+        /// subdivision of that edge. A sample required on either copy is cut
+        /// into the other copy before any triangle exists.
+        /// </summary>
+        private static void UnifyIdentifiedEdge(NurbsSurfaceData root, List<BSurfaceInfo> infos, List<PosNorUV> points, bool identifyU)
+        {
+            // Every leaf edge on the seam starts and ends at a sample, so one
+            // pass over the sorted union of samples cuts every leaf fully.
+            var samples = new List<double>();
+            int count = infos.Count;
+            for (int i = 0; i < count; i++)
+            {
+                var info = infos[i];
+                if (!info.IsLeave || !TouchesIdentifiedEdge(info, identifyU))
+                    continue;
+                samples.Add(identifyU ? info.MinV : info.MinU);
+                samples.Add(identifyU ? info.MaxV : info.MaxU);
+            }
+            samples.Sort();
+            int unique = 0;
+            for (int i = 0; i < samples.Count; i++)
+                if (i == 0 || samples[i] != samples[unique - 1])
+                    samples[unique++] = samples[i];
+            samples.RemoveRange(unique, samples.Count - unique);
+
+            for (int i = 0; i < count; i++)
+            {
+                var info = infos[i];
+                if (!info.IsLeave || !TouchesIdentifiedEdge(info, identifyU))
+                    continue;
+                int first = samples.BinarySearch(identifyU ? info.MinV : info.MinU);
+                int last = samples.BinarySearch(identifyU ? info.MaxV : info.MaxU);
+                if (last - first < 2)
+                    continue;
+                info.IsLeave = false;
+                infos[i] = info;
+                for (int s = first; s < last; s++)
+                    AddSeamChild(root, infos, points, info, i, identifyU, samples[s], samples[s + 1]);
+            }
+        }
+
+        private static bool TouchesIdentifiedEdge(BSurfaceInfo info, bool identifyU) =>
+            identifyU ? info.MinU == 0 || info.MaxU == 1 : info.MinV == 0 || info.MaxV == 1;
+
+        private static void AddSeamChild(NurbsSurfaceData root, List<BSurfaceInfo> infos, List<PosNorUV> points,
+            BSurfaceInfo parent, int parentIndex, bool identifyU, double start, double end)
+        {
+            var child = parent;
+            child.IsLeave = true;
+            child.ParentIndex = parentIndex;
+            child.Index = infos.Count;
+            if (identifyU)
+            {
+                child.MinV = start;
+                child.MaxV = end;
+            }
+            else
+            {
+                child.MinU = start;
+                child.MaxU = end;
+            }
+            infos.Add(child);
+            points.Add(new PosNorUV(root, new Vec2D(child.MinU, child.MinV), NurbsCorner.U0V0));
+            points.Add(new PosNorUV(root, new Vec2D(child.MinU, child.MaxV), NurbsCorner.U0V1));
+            points.Add(new PosNorUV(root, new Vec2D(child.MaxU, child.MinV), NurbsCorner.U1V0));
+            points.Add(new PosNorUV(root, new Vec2D(child.MaxU, child.MaxV), NurbsCorner.U1V1));
         }
 
         private struct SplitterStackItem
@@ -1901,12 +1985,13 @@ namespace NURBS
 
         public static TriangulatedGeometryWithBorder TriangulateAdaptive(BSplineSurface surface, List<List<Vec2D>> uvBorderLoops = null, double maxDeviation = 0.1,
            double minimalBoundaryPointDistance = 1e-2, double tol = 1e-8, double eps = 1e-12,
-           double largeTolerance = 1e-6, double maxBorderPointUVDistanceForVisualizationOnly = 0.01, bool noNormals = false, double maxSpanU = 1.0, double maxSpanV = 1.0)
+           double largeTolerance = 1e-6, double maxBorderPointUVDistanceForVisualizationOnly = 0.01, bool noNormals = false, double maxSpanU = 1.0, double maxSpanV = 1.0,
+           bool closedU = false, bool closedV = false)
         {
             List<BSurfaceInfo> patches;
             List<Tri>[] triBuffer;
             return TriangulateAdaptive(surface, out patches, out triBuffer, uvBorderLoops, maxDeviation, minimalBoundaryPointDistance,
-                tol, eps, largeTolerance, maxBorderPointUVDistanceForVisualizationOnly, noNormals, maxSpanU, maxSpanV);
+                tol, eps, largeTolerance, maxBorderPointUVDistanceForVisualizationOnly, noNormals, maxSpanU, maxSpanV, closedU, closedV);
         }
 
 
@@ -1989,7 +2074,8 @@ namespace NURBS
         //#endif
         public static TriangulatedGeometryWithBorder TriangulateAdaptive(BSplineSurface surface, out List<BSurfaceInfo> patches, out List<Tri>[] triBuffer, List<List<Vec2D>> uvBorderLoops = null, double maxDeviation = 0.1,
             double minimalBoundaryPointDistance = 1e-2, double tol = 1e-8, double eps = 1e-12,
-            double largeTolerance = 1e-6, double maxBorderPointUVDistanceForVisualizationOnly = 0.01, bool noNormals = false, double maxSpanU = 1.0, double maxSpanV = 1.0)
+            double largeTolerance = 1e-6, double maxBorderPointUVDistanceForVisualizationOnly = 0.01, bool noNormals = false, double maxSpanU = 1.0, double maxSpanV = 1.0,
+            bool closedU = false, bool closedV = false)
         {
             if (!(maxDeviation > 0) || !double.IsFinite(maxDeviation))
                 throw new ArgumentOutOfRangeException(nameof(maxDeviation), "Surface deviation must be positive and finite.");
@@ -2013,7 +2099,7 @@ namespace NURBS
             sw.Start();
             //Trying out the new stuff here:
             //List<BSurfaceInfo> patches;
-            List<PosNorUV> ptsEx = BSurfaceInsertionPoints(s, out patches, maxDeviation, eps, maxSpanU, maxSpanV);
+            List<PosNorUV> ptsEx = BSurfaceInsertionPoints(s, out patches, maxDeviation, eps, maxSpanU, maxSpanV, closedU, closedV);
 
             List<Vec2D> pts = new List<Vec2D>(ptsEx.Count);
             for (int i = 0; i < ptsEx.Count; ++i)
@@ -2191,7 +2277,7 @@ namespace NURBS
                     {
                         Vec2D v;
                         Vec3D point;
-                        if (i < ptsEx.Count && nonRational)
+                        if (i < ptsEx.Count && nonRational && !closedU && !closedV)
                         {
                             var info = ptsEx[i];
                             v = info.UV;
@@ -2217,7 +2303,7 @@ namespace NURBS
                     {
                         Vec2D v;
                         Vec3D point, normal;
-                        if (i < ptsEx.Count && nonRational)
+                        if (i < ptsEx.Count && nonRational && !closedU && !closedV)
                         {
                             var info = ptsEx[i];
                             v = info.UV;

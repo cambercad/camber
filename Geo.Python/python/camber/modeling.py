@@ -46,11 +46,11 @@ _LOFT_FIELD_HELP = {
 
 
 def load_component(path: str) -> "Solid | Assembly":
-    """Load the saved Solid or Assembly displayed by a Python modeling document.
+    """Run a saved Python modeling document and return its displayed Solid or Assembly.
 
-    Relative paths resolve beside the document containing this call. Standalone
-    calls rebuild from saved source. Modeling sessions reuse eligible solid
-    definitions until their saved source or component dependencies change.
+    Relative paths resolve beside the calling document, or from the current
+    directory outside a modeling session. This executes the saved Python source.
+    A modeling session can reuse unchanged solid definitions.
     """
     from .api import Solid, Assembly
     paths = _MODEL_PATHS.get()
@@ -2828,9 +2828,9 @@ class _Workspace:
 
 
 def open(path, *, control_file=None):
-    """Open a Python model in the visual modeling workspace.
+    """Open and run a Python model in the visual workspace. Requires ``cambercad[view]``.
 
-    A missing path creates an unsaved starter model. Save writes ordinary Python.
+    A path that does not exist starts an unsaved model. Save writes Python source.
     ``control_file`` explicitly enables local GUI automation and writes its
     connection credentials to a new JSON file, removed when the workspace exits.
     """

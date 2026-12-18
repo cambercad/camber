@@ -10,7 +10,7 @@ namespace GeoPy;
 /// </summary>
 internal static class DisplayPack
 {
-    const uint Version = 3;
+    const uint Version = 5;
     static readonly byte[] Magic = { (byte)'C', (byte)'M', (byte)'B', (byte)'R' };
 
     public static string PackSolid(AnchorMesh mesh)
@@ -76,13 +76,15 @@ internal static class DisplayPack
             return Convert.ToBase64String(PackEmpty());
         var parts = new System.Collections.Generic.List<AssemblyPart>();
         var poses = new System.Collections.Generic.List<Transform>();
-        assembly.CollectLeafWorldPoses(parts, poses);
-        return PackAssemblyPosed(parts, poses);
+        var paths = new System.Collections.Generic.List<string>();
+        assembly.CollectLeafWorldPoses(parts, poses, paths);
+        return PackAssemblyPosed(parts, poses, paths);
     }
 
     static string PackAssemblyPosed(
         System.Collections.Generic.IReadOnlyList<AssemblyPart> parts,
-        System.Collections.Generic.IReadOnlyList<Transform> worldPoses)
+        System.Collections.Generic.IReadOnlyList<Transform> worldPoses,
+        System.Collections.Generic.IReadOnlyList<string> paths = null)
     {
         int n = 0;
         if (parts != null)
@@ -109,7 +111,7 @@ internal static class DisplayPack
                     Transform pose = worldPoses != null ? worldPoses[i] : part.EvaluatePose();
                     part.Mesh.Update(pose);
                     part.Mesh.EnsureCoplanarPostProcessed();
-                    WriteMesh(w, part.Mesh);
+                    WriteMesh(w, part.Mesh, paths != null ? paths[i] : null);
                 }
             }
             return Convert.ToBase64String(ms.ToArray());
@@ -128,9 +130,10 @@ internal static class DisplayPack
         }
     }
 
-    static void WriteMesh(BinaryWriter w, AnchorMesh mesh)
+    static void WriteMesh(BinaryWriter w, AnchorMesh mesh, string occurrencePath = null)
     {
         string prefix = mesh.Name ?? "mesh";
+        string Qualify(string name) => occurrencePath == null ? name : occurrencePath + ":" + name;
         mesh.Mesh.Decompose(out var positions, out var normals, out var uvs, out var triangles, out var perTriangleGroup);
 
         w.Write(positions.Count);
@@ -155,6 +158,7 @@ internal static class DisplayPack
             w.Write(uvs[i].X);
             w.Write(uvs[i].Y);
         }
+        var groupAreas = new System.Collections.Generic.Dictionary<int, double>();
         w.Write(triangles.Count);
         for (int i = 0; i < triangles.Count; i++)
         {
@@ -163,6 +167,11 @@ internal static class DisplayPack
             w.Write(triangles[i].C);
             int gid = (perTriangleGroup != null && i < perTriangleGroup.Count) ? perTriangleGroup[i] : 0;
             w.Write(gid);
+            var a = positions[triangles[i].A];
+            var b = positions[triangles[i].B];
+            var c = positions[triangles[i].C];
+            double area = 0.5 * Vec3DOps.Cross(b - a, c - a).Length();
+            groupAreas[gid] = groupAreas.GetValueOrDefault(gid) + area;
         }
 
         var usedGroups = new System.Collections.Generic.Dictionary<int, string>();
@@ -173,7 +182,7 @@ internal static class DisplayPack
                 int gid = perTriangleGroup[i];
                 if (usedGroups.ContainsKey(gid))
                     continue;
-                usedGroups[gid] = prefix + ":" + MeshSelectableNames.PatchName(mesh, gid);
+                usedGroups[gid] = Qualify(prefix + ":" + MeshSelectableNames.PatchName(mesh, gid));
             }
         }
         w.Write(usedGroups.Count);
@@ -181,6 +190,7 @@ internal static class DisplayPack
         {
             w.Write(kv.Key);
             WriteUtf8(w, kv.Value);
+            WriteUtf8(w, prefix + ":" + MeshSelectableNames.PatchName(mesh, kv.Key));
             SurfaceType surfaceType = SurfaceType.Unknown;
             string localName = mesh.groupIdToExtendedName.TryGetValue(kv.Key, out var local)
                 ? local : "group_" + kv.Key;
@@ -189,6 +199,23 @@ internal static class DisplayPack
                 && smd != null)
                 surfaceType = smd.SurfaceType;
             w.Write((int)surfaceType);
+            w.Write(groupAreas.GetValueOrDefault(kv.Key));
+            double radius = double.NaN;
+            double minorRadius = double.NaN;
+            if (mesh.surfaceMetaData != null
+                && mesh.surfaceMetaData.TryGetValue(localName, out var parameters)
+                && parameters != null)
+            {
+                if (parameters.CylinderParams != null) radius = parameters.CylinderParams.Radius;
+                else if (parameters.SphereParams != null) radius = parameters.SphereParams.Radius;
+                else if (parameters.TorusParams != null)
+                {
+                    radius = parameters.TorusParams.MajorRadius;
+                    minorRadius = parameters.TorusParams.MinorRadius;
+                }
+            }
+            w.Write(radius);
+            w.Write(minorRadius);
         }
 
         int curveCount = 0;
@@ -213,10 +240,13 @@ internal static class DisplayPack
                 for (int j = 0; j < g.LineStrips3D.Count; j++)
                 {
                     var strip = g.LineStrips3D[j];
-                    string pickName = MeshSelectableNames.CurveName(mesh, i, j);
+                    string pickName = Qualify(MeshSelectableNames.CurveName(mesh, i, j));
                     WriteUtf8(w, pickName);
                     EdgeCurveType edgeType = g.MetaData != null ? g.MetaData.CurveType : EdgeCurveType.Unknown;
                     w.Write((int)edgeType);
+                    w.Write(strip.Points.Count < 2 ? 0 : strip.TotalLength);
+                    w.Write(g.MetaData != null && (edgeType == EdgeCurveType.Circle || edgeType == EdgeCurveType.Arc)
+                        ? g.MetaData.CircleRadius : double.NaN);
                     bool closed = strip.IsClosed();
                     w.Write(closed ? (byte)1 : (byte)0);
                     int np = strip.Points.Count;

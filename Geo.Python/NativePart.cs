@@ -670,6 +670,16 @@ public class NativePart
         _inner.SaveSvgFile(sketch.Native, filePath, annotations != 0);
     }
 
+    public string SaveSvgPng(NativeSketch sketch, string filePath, int annotations, int longEdge)
+    {
+        return _inner.SaveSvgPngFile(sketch.Native, filePath, annotations != 0, longEdge);
+    }
+
+    public string SavePng(NativeSketch sketch, string filePath, int longEdge)
+    {
+        return _inner.SavePngFile(sketch.Native, filePath, longEdge);
+    }
+
     public NativeSection Section(NativeFrame plane) => new(new SectionView(_inner.GetMeshes(), _inner.Converter, plane.Native));
 
     public NativeSection SectionSolid(NativeSolid solid, NativeFrame plane)
@@ -715,6 +725,11 @@ public class NativeSketch
     internal NativeSketch(PlotterSketcherCoordSys native)
     {
         Native = native;
+    }
+
+    public string AnnotationJson(double em)
+    {
+        return SvgSketchWriter.BuildPicture(Native, em).ToJson();
     }
 
     public string Name { get { return Native.Name; } }

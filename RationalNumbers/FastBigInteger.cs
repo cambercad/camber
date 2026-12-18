@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -569,38 +570,64 @@ public readonly struct FastBigInteger : IEquatable<FastBigInteger>, IComparable<
         else
         {
             int leftLength = na + nb, rightLength = nc + nd;
-            Span<ulong> left = leftLength <= 64 ? stackalloc ulong[leftLength] : new ulong[leftLength];
-            Span<ulong> right = rightLength <= 64 ? stackalloc ulong[rightLength] : new ulong[rightLength];
-            MultiplyMagnitudesInto(a, na, b, nb, left);
-            MultiplyMagnitudesInto(c, nc, d, nd, right);
-            leftLength = TrimmedLength(left, leftLength);
-            rightLength = TrimmedLength(right, rightLength);
-            magnitude = CompareLimbs(left, leftLength, right, rightLength);
+            ulong[] leftRented = null, rightRented = null;
+            Span<ulong> left = leftLength <= 64
+                ? stackalloc ulong[leftLength]
+                : (leftRented = ArrayPool<ulong>.Shared.Rent(leftLength)).AsSpan(0, leftLength);
+            Span<ulong> right = rightLength <= 64
+                ? stackalloc ulong[rightLength]
+                : (rightRented = ArrayPool<ulong>.Shared.Rent(rightLength)).AsSpan(0, rightLength);
+            try
+            {
+                MultiplyMagnitudesInto(a, na, b, nb, left);
+                MultiplyMagnitudesInto(c, nc, d, nd, right);
+                leftLength = TrimmedLength(left, leftLength);
+                rightLength = TrimmedLength(right, rightLength);
+                magnitude = CompareLimbs(left, leftLength, right, rightLength);
+            }
+            finally
+            {
+                if (leftRented != null) ArrayPool<ulong>.Shared.Return(leftRented, clearArray: false);
+                if (rightRented != null) ArrayPool<ulong>.Shared.Return(rightRented, clearArray: false);
+            }
         }
         return leftSign < 0 ? -magnitude : magnitude;
     }
 
     private static void MultiplyMagnitudesInto(in FastBigInteger a, int na, in FastBigInteger b, int nb, Span<ulong> result)
     {
-        Span<ulong> xs = na <= 32 ? stackalloc ulong[na] : new ulong[na];
-        Span<ulong> ys = nb <= 32 ? stackalloc ulong[nb] : new ulong[nb];
-        CopyLimbs(a, xs);
-        CopyLimbs(b, ys);
-        result.Clear();
-        for (int i = 0; i < na; i++)
+        ulong[] xsRented = null, ysRented = null;
+        Span<ulong> xs = na <= 32
+            ? stackalloc ulong[na]
+            : (xsRented = ArrayPool<ulong>.Shared.Rent(na)).AsSpan(0, na);
+        Span<ulong> ys = nb <= 32
+            ? stackalloc ulong[nb]
+            : (ysRented = ArrayPool<ulong>.Shared.Rent(nb)).AsSpan(0, nb);
+        try
         {
-            ulong carry = 0, x = xs[i];
-            for (int j = 0; j < nb; j++)
+            CopyLimbs(a, xs);
+            CopyLimbs(b, ys);
+            result.Clear();
+            for (int i = 0; i < na; i++)
             {
-                ulong high = MultiplyLimb(x, ys[j], out ulong low);
-                ulong sum = result[i + j] + low;
-                ulong overflow = sum < low ? 1UL : 0;
-                ulong next = sum + carry;
-                if (next < sum) overflow++;
-                result[i + j] = next;
-                carry = high + overflow;
+                ulong carry = 0, x = xs[i];
+                for (int j = 0; j < nb; j++)
+                {
+                    ulong high = MultiplyLimb(x, ys[j], out ulong low);
+                    ulong sum = result[i + j] + low;
+                    ulong overflow = sum < low ? 1UL : 0;
+                    ulong next = sum + carry;
+                    if (next < sum) overflow++;
+                    result[i + j] = next;
+                    carry = high + overflow;
+                }
+                result[i + nb] = carry;
             }
-            result[i + nb] = carry;
+        }
+        finally
+        {
+            if (xsRented != null) ArrayPool<ulong>.Shared.Return(xsRented, clearArray: false);
+            if (ysRented != null) ArrayPool<ulong>.Shared.Return(ysRented, clearArray: false);
         }
     }
 

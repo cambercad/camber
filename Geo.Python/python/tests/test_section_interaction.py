@@ -38,6 +38,7 @@ class AnnotationLayoutTests(unittest.TestCase):
                 pass
 
         drawn_lines = []
+        line_colors = []
 
         class Shapes:
             Circle = Rectangle = lambda *args, **kwargs: Drawable()
@@ -45,6 +46,7 @@ class AnnotationLayoutTests(unittest.TestCase):
             @staticmethod
             def Line(*args, **kwargs):
                 drawn_lines.append(args)
+                line_colors.append(kwargs["color"])
                 return Drawable()
 
         labels = []
@@ -54,11 +56,15 @@ class AnnotationLayoutTests(unittest.TestCase):
                 self.content_width, self.content_height = 160, 12
                 self.anchor_y = kwargs.get("anchor_y", "baseline")
                 self.x, self.y = kwargs["x"], kwargs["y"]
+                self.text, self.color = text, kwargs["color"]
+
+            def draw(self):
                 labels.append(self)
 
         viewer = SimpleNamespace(
             inspection=SimpleNamespace(measurements=[Measurement((-.5, 0, 0), (.5, 0, 0), 1,
-                                                                 label="Minimum distance")]),
+                                                                 label="Minimum distance")],
+                                       show_components=False),
             camera=SimpleNamespace(eye=(0, 0, -5), ortho=False, fov=1.0, aspect=1.0,
                                    frame=lambda: ((0, 0, 1), (0, 1, 0), (1, 0, 0))),
             window=SimpleNamespace(width=640, height=480),
@@ -76,6 +82,21 @@ class AnnotationLayoutTests(unittest.TestCase):
         _draw_annotations(viewer)
         self.assertTrue(drawn_lines)
         self.assertGreater(min(args[0] for args in drawn_lines), viewer.window.width/2)
+
+        viewer.camera.ortho = False
+        viewer.inspection.show_components = True
+        viewer.inspection.measurements = [Measurement((-.5, -.5, 0), (.5, .5, 1), 3**.5)]
+        labels.clear()
+        line_colors.clear()
+        _draw_annotations(viewer)
+        self.assertEqual({"X: 1", "Y: 1", "Z: 1"},
+                         {item.text for item in labels if item.text[0] in "XYZ"})
+        self.assertTrue({(210, 45, 45, 255), (35, 150, 55, 255),
+                         (45, 100, 210, 255)}.issubset(line_colors))
+        viewer.inspection.show_components = False
+        labels.clear()
+        _draw_annotations(viewer)
+        self.assertEqual(1, len(labels))
 
 
 class LiveSectionPlaneTests(unittest.TestCase):

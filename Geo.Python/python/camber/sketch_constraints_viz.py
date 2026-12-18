@@ -2,8 +2,10 @@
 
 Layout is 2D in the sketch plane. The GUI lifts segments into the same
 camera-facing overlays as the sketch strokes and draws labels in screen space.
+The placed picture itself comes from the C# annotator (the same one as SVG).
 """
 
+import json
 import math
 
 from . import naming as _naming
@@ -106,6 +108,86 @@ def nearest_dimension(overlay, uv, label_radius=0.45, seg_tol=0.25):
 
 def is_dimension_action(action):
     return action is not None and action.get("kind") in DIMENSION_KINDS
+
+
+def overlay_from_annotation_json(payload, actions, curves):
+    """Turn the shared C# annotation picture into the overlay the view draws.
+
+    Dimension labels are matched back to the recorded action so a click still
+    opens that dimension. Placement stays in C#.
+    """
+    data = json.loads(payload) if isinstance(payload, str) else (payload or {})
+    overlay = ConstraintOverlay()
+    used = set()
+    for label in data.get("labels") or []:
+        at = (float(label["at"][0]), float(label["at"][1]))
+        text = label.get("text") or ""
+        kind = KIND_DIM if label.get("dim") else KIND_CONS
+        action_index = -1
+        if kind == KIND_DIM:
+            action_index = _match_dimension(at, text, actions, curves, used)
+            if action_index >= 0:
+                used.add(action_index)
+        overlay.label(text, at, kind)
+        overlay.labels[-1] = (text, at, kind, action_index)
+    for seg in data.get("segs") or []:
+        a = (float(seg["a"][0]), float(seg["a"][1]))
+        b = (float(seg["b"][0]), float(seg["b"][1]))
+        if seg.get("dim"):
+            overlay.dim_seg(a, b)
+            direction = _unit(_vsub(b, a))
+            if seg.get("span") or seg.get("tip"):
+                overlay.arrows.append((b, _vmul(direction, -1.0)))
+            if seg.get("span"):
+                overlay.arrows.append((a, direction))
+        else:
+            overlay.cons_seg(a, b)
+    return overlay
+
+
+def _match_dimension(at, text, actions, curves, used):
+    best = -1
+    best_d = float("inf")
+    for index, action in enumerate(actions or ()):
+        if index in used or not is_dimension_action(action):
+            continue
+        anchors = _dimension_anchors(action, curves)
+        if not anchors:
+            continue
+        d = min(_dist(at, anchor) for anchor in anchors)
+        try:
+            if abs(float(text) - float(action.get("value"))) < 1e-6:
+                d *= 0.25
+        except (TypeError, ValueError):
+            pass
+        if d < best_d:
+            best_d = d
+            best = index
+    return best
+
+
+def _dimension_anchors(action, curves):
+    kind = action.get("kind")
+    try:
+        if kind == "length":
+            return _line_ends(_curve(curves, action["curves"][0]))
+        if kind == "radius":
+            center, _radius = _circular(_curve(curves, action["curves"][0]))
+            return (center,)
+        if kind in ("distance", "horizontal_distance", "vertical_distance"):
+            return tuple(point_xy(point, curves) for point in action.get("points") or ())
+        if kind == "distance_to_line":
+            return (point_xy(action["points"][0], curves),)
+        if kind == "angle":
+            first = _curve(curves, action["curves"][0])
+            if first.get("kind") == "line":
+                return _line_ends(first)
+            return (first.get("start"), first.get("end"))
+        if kind == "coincident_on_curve":
+            return (point_xy(action["points"][0], curves),)
+    except Exception:
+        return ()
+    return ()
 
 
 def label_offset(constraint_index, average_length):
@@ -309,15 +391,15 @@ def _viz_equal(overlay, curves, action, index):
         mid1 = _mid(*_line_ends(c0))
         mid2 = _mid(*_line_ends(c1))
         avg = (_line_len(c0) + _line_len(c1)) * 0.5
-        _cons_label(overlay, "=", mid1, avg, index)
-        _cons_label(overlay, "=", mid2, avg, index)
+        _cons_label(overlay, "=L", mid1, avg, index)
+        _cons_label(overlay, "=L", mid2, avg, index)
         return
     if c0["kind"] in ("circle", "arc") and c1["kind"] in ("circle", "arc"):
         center1, r1 = _circular(c0)
         center2, r2 = _circular(c1)
         avg = (r1 + r2) * 0.5
-        _cons_label(overlay, "R=", center1, avg, index)
-        _cons_label(overlay, "R=", center2, avg, index)
+        _cons_label(overlay, "=R", center1, avg, index)
+        _cons_label(overlay, "=R", center2, avg, index)
 
 
 def _viz_midpoint(overlay, curves, action, index):

@@ -16,11 +16,28 @@ import re
 import shutil
 import sys
 from pathlib import Path
+from urllib.parse import urljoin, urlsplit
 
 SUMMARY = (
     "AI-ready CAD for people and agents: a triangle-mesh kernel with sketch, "
     "CSG, optional NURBS, mesh import/export, and a Python API."
 )
+REPO_URL = "https://github.com/cambercad/camber"
+RAW_URL = "https://raw.githubusercontent.com/cambercad/camber/main/"
+
+
+def _pypi_readme(text: str) -> str:
+    """Keep README links working when PyPI renders them outside the checkout."""
+    def replace(match):
+        prefix, target = match.groups()
+        url = urlsplit(target)
+        if not url.path or url.scheme or url.netloc:
+            return match.group()
+        branch_view = "tree" if url.path.endswith("/") else "blob"
+        base = RAW_URL if prefix.startswith("!") else f"{REPO_URL}/{branch_view}/main/"
+        return f"{prefix}{urljoin(base, target.lstrip('/'))})"
+
+    return re.sub(r"(!?\[[^\]\n]*\]\()([^\s()]+)\)", replace, text)
 
 LOADER_TEMPLATE = '''\
 """cffi ABI loader for the Native AOT Geo.Python library.
@@ -234,7 +251,7 @@ def patch(pkg: Path, readme_path: Path, version: str) -> None:
     _fix_null_objects(gen_dir / "main.py")
     _remove_cpython_extension(pkg, gen_dir)
 
-    readme = readme_path.read_text(encoding="utf-8")
+    readme = _pypi_readme(readme_path.read_text(encoding="utf-8"))
     (pkg / "setup.py").write_text(
         SETUP_TEMPLATE.format(
             version=version,

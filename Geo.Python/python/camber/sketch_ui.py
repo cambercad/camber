@@ -2589,8 +2589,19 @@ def _refresh_constraints(ps, state, frame, viz):
     from .view import _world_per_pixel
     wpp = _world_per_pixel(ps, None)
     viz["glyph_wpp"] = wpp
-    overlay = _cons_viz.build_constraint_overlay(state.get("actions"), _geometry_actions(state),
-                                                glyph_size=8*wpp if wpp else None)
+    # Same placement as the SVG export. em matches the on-screen label (~13px).
+    overlay = None
+    sketch = state.get("sketch")
+    if sketch is not None and wpp:
+        try:
+            payload = sketch.annotation_json(em=13.0 * wpp)
+            overlay = _cons_viz.overlay_from_annotation_json(
+                payload, state.get("actions"), _geometry_actions(state))
+        except Exception:
+            overlay = None
+    if overlay is None:
+        overlay = _cons_viz.build_constraint_overlay(state.get("actions"), _geometry_actions(state),
+                                                    glyph_size=8*wpp if wpp else None)
     lift = viz["lift"]
     cons_nodes, cons_edges = _segs_to_nodes_edges(overlay.cons_segs, frame, lift)
     dim_nodes, dim_edges = _segs_to_nodes_edges(overlay.dim_segs, frame, lift)
@@ -3085,6 +3096,20 @@ def _label_text_size(ui, text):
     return tw * _LABEL_SCALE, th * _LABEL_SCALE
 
 
+def _draw_label_chip(dl, pos, tw, th, border):
+    if dl is None or tw <= 0 or th <= 0:
+        return False
+    pad_x, pad_y = 7.0, 4.0
+    p0 = (pos[0] - pad_x, pos[1] - pad_y)
+    p1 = (pos[0] + tw + pad_x, pos[1] + th + pad_y)
+    try:
+        dl.AddRectFilled(p0, p1, _icons._rgba((0.184, 0.435, 0.929), 0.5), 6.0)
+        dl.AddRect(p0, p1, border, 6.0, 0, 1.5)
+        return True
+    except Exception:
+        return False
+
+
 def _draw_constraint_labels(ps, ui, viz):
     labels = viz.get("cons_labels") or []
     if not labels:
@@ -3110,6 +3135,8 @@ def _draw_constraint_labels(ps, ui, viz):
         pos = (screen[0] - tw * 0.5, screen[1] - th * 0.5)
         rgb = colors.get(kind, _CONSTRAINT_BLUE)
         col = _icons._rgba(rgb)
+        if _draw_label_chip(dl, pos, tw, th, col):
+            col = _icons._rgba((0.1, 0.1, 0.1))
         if _draw_scaled_label(dl, font, font_size, pos, col, text):
             continue
         _draw_constraint_label_window(ui, i, text, pos, rgb)

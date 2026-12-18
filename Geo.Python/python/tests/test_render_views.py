@@ -27,7 +27,7 @@ class RenderInputTests(unittest.TestCase):
             before = camera.zoom if ortho else math.dist(camera.eye, camera.center)
             camera.zoom_at(1, 0, 0)
             after = camera.zoom if ortho else math.dist(camera.eye, camera.center)
-            self.assertLess(after, before, "Wheel up must zoom in")
+            self.assertGreater(after, before, "Wheel up must zoom out")
             camera.zoom_at(-1, 0, 0)
             restored = camera.zoom if ortho else math.dist(camera.eye, camera.center)
             self.assertAlmostEqual(restored, before)
@@ -58,6 +58,19 @@ class RenderInputTests(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get("CAMBER_TEST_GL") == "1", "set CAMBER_TEST_GL=1 with a working GL context")
 class RenderCaptureTests(unittest.TestCase):
+    def test_perspective_still_uses_opengl_by_default(self):
+        from camber.render import render_image
+
+        part = Part((-20, -20, -20), (20, 20, 20), tolerance=.1)
+        block = part.cuboid((-2, -2, -2), (2, 2, 2), name="block")
+        camera = {"eye": (12, -12, 8), "target": (0, 0, 0), "fov": 45}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "perspective.png"
+            self.assertEqual(path, render_image(block, path, camera, size=(128, 96)))
+            header = path.read_bytes()[:24]
+        self.assertEqual(b"\x89PNG\r\n\x1a\n", header[:8])
+        self.assertEqual((128, 96), struct.unpack(">II", header[16:24]))
+
     def test_checkerboard_can_be_enabled_with_custom_colors(self):
         from unittest.mock import patch
         from camber.host import Viewer

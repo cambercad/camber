@@ -90,6 +90,37 @@ public class LoftMatchedCurveTests : IDisposable
         Assert.Equal(a.groupIdToExtendedName.Values.Order(), b.groupIdToExtendedName.Values.Order());
     }
     [Fact]
+    public void SharpCornersSplitTheSidesWithoutStraddlingTriangles()
+    {
+        var part = new GeoAPI(new Box3D(new Vec3D(-50), new Vec3D(100)), .04);
+        var sections = new List<PlotterSketcherCoordSys>();
+        for (int station = 0; station < 3; station++)
+        {
+            double r = 10 - 2 * station;
+            var sketch = new PlotterSketcherCoordSys("half" + station,
+                new CoordinateSystem(new Vec3D(0, 0, station * 15)));
+            sketch.AddArc(new(r, 0), new(0, r), new(-r, 0)).Name = "arc";
+            sketch.AddLine(new(-r, 0), new(r, 0)).Name = "chord";
+            sections.Add(sketch);
+        }
+        var solid = part.Loft(sections, new LoftOptions
+        {
+            CorrespondenceMode = LoftCorrespondenceMode.MatchingVertices,
+            FirstCurves = Enumerable.Repeat("arc", sections.Count).ToArray(),
+        }, "half", .04);
+        Assert.Equal(4, solid.groupIdToExtendedName.Count);
+        Assert.True(MeshAnalysis.IsWatertightMesh(solid.Mesh.PrecisionPositions, solid.Mesh.Triangles));
+        Assert.True(MeshAnalysis.ComputeSignedMeshVolume(solid.Mesh.Positions, solid.Mesh.Triangles) > 0);
+        foreach (string label in new[] { "arc", "chord" })
+        {
+            Assert.True(solid.TryGetSurface("half-Side-" + label, out var face));
+            var range = face.NurbsParamRange.Value;
+            foreach (int i in face.Triangles.SelectMany(t => new[] { t.A, t.B, t.C }).Distinct())
+                Assert.InRange(face.Uv[i].X, range.UMin, range.UMax);
+        }
+    }
+
+    [Fact]
     public void MissingCurveNamesAreRejectedAndDifferentRationalWeightsRemainExact()
     {
         var part = new GeoAPI(new Box3D(new Vec3D(-50), new Vec3D(100)), .04);

@@ -67,8 +67,6 @@ they are not the correctness argument on their own.
 The bound is useful when rational determinant evaluation needs large integer
 products and common denominators. It is not universally faster: a synthetic
 small shared-denominator workload and exact coplanar inputs paid extra filter
-overhead, whereas 200-bit rationals showed a large gain. The full-bike timing
-and watertightness/interference checks are recorded in `output/bike_exact_perf`
-and summarized in `Geo.Python/python/examples/engineering_models/racing_bike_audit.md`. No additional
+overhead, whereas 200-bit rationals showed a large gain. No additional
 parallelism is introduced by this change; the predicate has only local state
 and remains safe for the existing parallel CSG processing.

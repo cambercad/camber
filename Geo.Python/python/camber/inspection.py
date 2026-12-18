@@ -30,6 +30,43 @@ def _point(value):
     return point
 
 
+def _selection_properties(packeds, name):
+    """Format properties already measured by the native display packer."""
+    info = next((packed.get("entity_info", {}).get(name) for packed in packeds
+                 if name in packed.get("entity_info", {})), None)
+    if info is None:
+        return ()
+    kind = info["kind"]
+    if kind == "point":
+        point = info.get("world")
+        return ("Point", "X / Y / Z: " + " / ".join(f"{v:.8g}" for v in point)) if point is not None else ("Point",)
+    if kind == "curve":
+        label = {1: "Line", 2: "Circle", 3: "Arc"}.get(info.get("edge_type"), "Curve")
+        rows = [label]
+        length = info.get("length")
+        if length is not None and math.isfinite(length):
+            rows.append(f"Length (sampled): {length:.8g} model units")
+    elif kind == "face":
+        label = {1: "Planar", 2: "Cylindrical", 3: "Conical", 4: "Spherical",
+                 5: "Toroidal"}.get(info.get("surface_type"), "Surface")
+        rows = [label + " face"]
+        area = info.get("area")
+        if area is not None and math.isfinite(area):
+            rows.append(f"Area (tessellated): {area:.8g} model units²")
+    else:
+        return ()
+    radius = info.get("radius")
+    if radius is not None and math.isfinite(radius) and radius > 0:
+        label = "Major radius" if info.get("surface_type") == 5 else "Radius"
+        rows.append(f"{label}: {radius:.8g} model units")
+        if info.get("surface_type") != 5:
+            rows.append(f"Diameter: {2*radius:.8g} model units")
+    minor = info.get("minor_radius")
+    if minor is not None and math.isfinite(minor) and minor > 0:
+        rows.append(f"Minor radius: {minor:.8g} model units")
+    return tuple(rows)
+
+
 class Section:
     """Immutable geometry snapshot with a mutable list of inspection dimensions.
 
@@ -51,6 +88,7 @@ class Section:
 
     @property
     def measurements(self):
+        """Recorded measurements as a tuple, in the order they were added."""
         return tuple(self._measurements)
 
     def raycast(self, origin, direction):
@@ -167,6 +205,7 @@ class _ViewerInspection:
     def __init__(self, viewer, source=None):
         self.viewer = viewer
         self.measurements = source._measurements if isinstance(source, Section) else []
+        self.show_components = True
         self.open = not isinstance(source, Section)
         self.axis = "Z"
         self.normal = (0.0, 0.0, 1.0)
@@ -355,6 +394,8 @@ class _ViewerInspection:
         ui.TextUnformatted("Ctrl-click two points, edges or faces")
         for index, name in enumerate(selected, 1):
             ui.TextEllipsis(str(index) + ": " + name)
+            for row in _selection_properties(self._visible, name):
+                ui.TextUnformatted("    " + row)
         if ui.Button("Measure minimum distance", enabled=len(selected) == 2):
             try:
                 self.measure_selected(selected)
@@ -363,6 +404,7 @@ class _ViewerInspection:
                 self.error = str(error)
         if self.error:
             ui.TextWrapped(self.error)
+        _, self.show_components = ui.Checkbox("Show X/Y/Z components", self.show_components)
         if self.measurements:
             measurement = self.measurements[-1]
             ui.TextUnformatted(f"Distance: {measurement.length:.8g} model units")
@@ -386,7 +428,14 @@ def _draw_annotations(viewer):
     look, up, right = map(np.asarray, (look, up, right))
     eye = np.asarray(cam.eye)
     shapes = []
+    kept = set()  # cached labels survive the frame
     color = (35, 60, 95, 255)
+    try:  # label/halo backing matches the viewer clear color
+        back = (*(round(c*255) for c in viewer._background_color()), 255)
+    except Exception:
+        back = (255, 255, 255, 230)
+    if sum(back[:3]) < 384:  # keep annotations legible on the dark theme
+        color = (170, 205, 255, 255)
     occupied = [(0, height-42, width, 42)]
     scale_bar = None
     if cam.ortho:
@@ -406,25 +455,35 @@ def _draw_annotations(viewer):
         return (vx + vw * (.5 + float(delta @ right) / (2 * scale * cam.aspect)),
                 height-vy-vh + vh * (.5 + float(delta @ up) / (2 * scale)))
 
-    def line(a, b):
-        shapes.append(g.shapes.Line(*a, *b, thickness=3.5, color=(255, 255, 255, 230)))
-        shapes.append(g.shapes.Line(*a, *b, thickness=1.5, color=color))
+    def line(a, b, tone=color):
+        shapes.append(g.shapes.Line(*a, *b, thickness=3.5, color=back))
+        shapes.append(g.shapes.Line(*a, *b, thickness=1.5, color=tone))
 
-    def label(text, x, y, anchor=None):
-        caption = g.text.Label(text, x=x, y=y, font_size=11, color=color,
-                               anchor_y="center")
+    def label(text, x, y, anchor=None, tone=color):
+        # Laying out text is expensive; reuse the glyph layout across frames (position changes only).
+        cache = viewer.__dict__.setdefault("_annotation_labels", {})
+        caption = cache.get((text, tone))
+        if caption is None:
+            if len(cache) > 64:
+                for old in cache.values():
+                    old.delete()
+                cache.clear()
+            caption = cache[(text, tone)] = g.text.Label(text, x=x, y=y, font_size=11, color=tone,
+                                                          anchor_y="center")
+        caption.x, caption.y = x, y
         w, h = caption.content_width+6, caption.content_height+4
         bx, by = x-3, y-3
         if anchor is not None:
             bx, by = _place_label((bx, by), (w, h), occupied, (width, height))
             if abs(bx-(x-3)) + abs(by-(y-3)) > 1:
                 line(anchor, (max(bx, min(anchor[0], bx+w)),
-                              max(by, min(anchor[1], by+h))))
+                              max(by, min(anchor[1], by+h))), tone)
             caption.x, caption.y = bx+3, by+h/2
         else:
             caption.y = by+h/2
-        shapes.append(g.shapes.Rectangle(bx, by, w, h, color=(255, 255, 255, 230)))
+        shapes.append(g.shapes.Rectangle(bx, by, w, h, color=back))
         shapes.append(caption)
+        kept.add(id(caption))
 
     viewer._gl.glDisable(viewer._gl.GL_DEPTH_TEST)
     for measurement in inspection.measurements:
@@ -437,6 +496,21 @@ def _draw_annotations(viewer):
         label(f"{measurement.label}: {measurement.length:.6g} model units",
               (a[0]+b[0])/2+7, (a[1]+b[1])/2+8,
               anchor=((a[0]+b[0])/2, (a[1]+b[1])/2))
+        if inspection.show_components:
+            start = list(measurement.start)
+            for index, (axis, tone) in enumerate(zip("XYZ", ((210, 45, 45, 255),
+                                                                 (35, 150, 55, 255),
+                                                                 (45, 100, 210, 255)))):
+                end = start.copy()
+                end[index] = measurement.end[index]
+                if end[index] != start[index]:
+                    first, second = project(start), project(end)
+                    if first is not None and second is not None:
+                        line(first, second, tone)
+                        middle = ((first[0]+second[0])/2, (first[1]+second[1])/2)
+                        label(f"{axis}: {abs(end[index]-start[index]):.6g}",
+                              middle[0]+7, middle[1]+8, anchor=middle, tone=tone)
+                start = end
     if scale_bar is not None:
         length, pixels, x, y = scale_bar
         line((x, y), (x+pixels, y))
@@ -448,4 +522,5 @@ def _draw_annotations(viewer):
             drawable.draw()
     finally:
         for drawable in shapes:
-            drawable.delete()
+            if id(drawable) not in kept:
+                drawable.delete()

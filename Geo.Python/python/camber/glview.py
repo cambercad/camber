@@ -6,6 +6,7 @@ transparency. Install: pip install "pyglet>=3.0.dev11,<4" numpy
 
 import json
 import math
+import os
 import time
 
 from . import naming as _naming
@@ -42,7 +43,7 @@ _MSAA = 8
 DIAMOND_CORNERS = ((-1.0, 0.0), (0.0, 1.0), (1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (-1.0, 0.0))
 DISC_CORNERS = ((-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0))
 
-# GeoCore.SurfaceType / EdgeCurveType (display blob v3). Unknown → no pick prefix.
+# GeoCore.SurfaceType / EdgeCurveType. Unknown → no pick prefix.
 _SURFACE_TYPE_TAGS = {
     1: "pln",
     2: "cyl",
@@ -350,6 +351,7 @@ def pack_scene(scene, colors=None):
     patches = getattr(scene, "patches", None) or ()
     curves = getattr(scene, "curves", None) or ()
     entity_types = {}
+    entity_info = {}
     order = []
     seen = set()
     for patch in patches:
@@ -377,6 +379,9 @@ def pack_scene(scene, colors=None):
         tag = _SURFACE_TYPE_TAGS.get(int(patch.get("surface_type", 0) or 0))
         if tag:
             entity_types[name] = tag
+        entity_info[name] = {"kind": "face", "surface_type": patch.get("surface_type", 0),
+                             "area": patch.get("area"), "radius": patch.get("radius"),
+                             "minor_radius": patch.get("minor_radius")}
         base = len(mesh_pos)
         pv = patch["vertices"]
         pn = patch.get("normals")
@@ -406,6 +411,14 @@ def pack_scene(scene, colors=None):
             entity_types[cname] = tag
 
     catalog = _pick.catalog_from_scene(scene, reserved_names=set(used))
+    for item in catalog:
+        name = item.get("name")
+        if name:
+            entity_info[name] = {"kind": item.get("kind"),
+                                 "edge_type": item.get("edge_type", 0),
+                                 "length": item.get("length"),
+                                 "radius": item.get("radius"),
+                                 "world": item.get("world")}
 
     line_start = []
     line_end = []
@@ -494,6 +507,7 @@ def pack_scene(scene, colors=None):
         "catalog": catalog,
         "catalog_index": catalog_index,
         "entity_types": entity_types,
+        "entity_info": entity_info,
     }
 
 
@@ -505,6 +519,88 @@ def part_key(name):
     if i < 0:
         return name
     return name[:i]
+
+
+def _contiguous_part_runs(names):
+    """(part, start, count) for adjacent names that share an assembly part."""
+    runs = []
+    current = None
+    start = 0
+    for index, name in enumerate(names):
+        part = part_key(name)
+        if part != current:
+            if current is not None:
+                runs.append((current, start, index - start))
+            current = part
+            start = index
+    if current is not None:
+        runs.append((current, start, len(names) - start))
+    return runs
+
+
+def part_draw_ranges(packed):
+    """Buffer spans for each assembly part, without copying vertex data.
+
+    Mesh and curve spans count indices. Point and cap spans count vertices.
+    Drawing a subset of these spans hides a part without rebuilding the scene.
+    """
+    mesh = [(part, start * 3, count * 3)
+            for part, start, count in _contiguous_part_runs(packed.get("face_names") or ())]
+    line_names = packed.get("line_names") or ()
+    owners = []
+    for item in packed.get("line_idx") or ():
+        if isinstance(item, (tuple, list)):
+            index = item[0] if item else -1
+        else:
+            index = item
+        owners.append(part_key(line_names[index]) if 0 <= index < len(line_names) else "")
+    return {
+        "mesh": mesh,
+        "line": _contiguous_part_runs(owners),
+        "line_cap": _contiguous_part_runs(packed.get("line_cap_names") or ()),
+        "point": _contiguous_part_runs(packed.get("point_names") or ()),
+    }
+
+
+def first_visible_triangle(scene, origin, direction, hidden=(), clip_plane=None):
+    """Nearest triangle whose assembly part is not hidden.
+
+    The scene BVH stays intact. A hidden hit is stepped past instead of
+    rebuilding acceleration data.
+    """
+    query = scene.get("triangle_cache") if scene else None
+    if query is None:
+        return -1, float("inf")
+    names = scene.get("face_names") or ()
+    hidden = hidden or ()
+    point = origin
+    for _ in range(64):
+        face, distance, _ = query.ray(point, direction, clip_plane=clip_plane)
+        if face < 0 or face >= len(names):
+            return -1, float("inf")
+        if part_key(names[face]) not in hidden:
+            travelled = sum((point[i] - origin[i]) * direction[i] for i in range(3))
+            return face, distance + travelled
+        step = float(distance) + 1e-6
+        if step < 1e-6:
+            step = 1e-6
+        point = tuple(point[i] + direction[i] * step for i in range(3))
+    return -1, float("inf")
+
+
+def visible_catalog(scene, hidden=()):
+    """Catalog entries for parts that are still shown, with a cached query."""
+    catalog = scene.get("catalog") or ()
+    if not hidden:
+        return catalog, scene.get("catalog_index")
+    key = hidden if isinstance(hidden, frozenset) else frozenset(hidden)
+    cached = scene.get("_visible_catalog_cache")
+    if cached and cached[0] == key:
+        return cached[1], cached[2]
+    items = [item for item in catalog if part_key(item.get("name")) not in key]
+    index = _pick.build_spatial_index(items)
+    scene["_visible_catalog_cache"] = (key, items, index)
+    return items, index
 
 
 def packed_part_names(packed):
@@ -562,6 +658,7 @@ def split_packed_by_part(packed):
                 "point_names": [],
                 "point_aliases": {},
                 "point_proxy_by_name": {},
+                "entity_info": {},
                 "bounds": bounds,
                 "catalog": [],
                 "_mesh_map": {},
@@ -637,6 +734,11 @@ def split_packed_by_part(packed):
     for item in packed.get("catalog") or ():
         bucket(part_key(item.get("name")))["catalog"].append(item)
 
+    for key, value in (packed.get("entity_info") or {}).items():
+        part = buckets.get(part_key(key))
+        if part is not None:
+            part["entity_info"][key] = value
+
     aliases = packed.get("point_aliases") or {}
     proxy_by_name = packed.get("point_proxy_by_name") or {}
     out = []
@@ -677,6 +779,45 @@ def split_packed_by_part(packed):
             part["entity_types"] = part_types
         out.append((name, part))
     return out or [("", packed)]
+
+
+def merge_packed(parts):
+    """Concatenate packed scenes (as returned by `split_packed_by_part`) into one.
+
+    Drawing one merged scene costs a handful of draw calls instead of four per
+    part, which matters for assemblies with hundreds of parts: every draw call
+    carries a fixed Python/driver overhead.
+    """
+    parts = list(parts)
+    if len(parts) == 1:
+        return parts[0]
+    flat_keys = (
+        "mesh_pos", "mesh_n", "mesh_uv", "mesh_color", "face_names", "vert_names",
+        "line_start", "line_end", "line_next", "line_names",
+        "line_cap_pos", "line_cap_corner", "line_cap_names",
+        "point_pos", "point_corner", "point_names", "catalog")
+    dict_keys = ("point_aliases", "point_proxy_by_name", "entity_info", "entity_types")
+    out = {key: [] for key in flat_keys}
+    out.update({key: {} for key in dict_keys})
+    out["mesh_idx"] = []
+    out["line_idx"] = []
+    out["bounds"] = parts[0].get("bounds") if parts else None
+    for part in parts:
+        mesh_off = len(out["mesh_pos"])
+        line_off = len(out["line_start"])
+        out["mesh_idx"].extend((a + mesh_off, b + mesh_off, c + mesh_off) for a, b, c in part.get("mesh_idx") or ())
+        out["line_idx"].extend(i + line_off for i in part.get("line_idx") or ())
+        n_mesh = len(part.get("mesh_pos") or ())
+        for key in flat_keys:
+            values = part.get(key) or ()
+            if key == "mesh_uv" and len(values) != n_mesh:
+                values = [(0.0, 0.0)] * n_mesh
+            out[key].extend(values)
+        for key in dict_keys:
+            out[key].update(part.get(key) or {})
+    out["triangle_cache"] = build_triangle_cache(out["mesh_pos"], out["mesh_idx"])
+    out["catalog_index"] = _pick.build_spatial_index(out["catalog"])
+    return out
 
 
 class Camera:
@@ -823,7 +964,7 @@ class Camera:
     def zoom_at(self, wheel, ndc_x, ndc_y):
         if abs(wheel) < 1e-12:
             return
-        factor = math.pow(0.85, wheel)
+        factor = math.pow(0.85, -wheel)
         origin, direction = self.ray(ndc_x, ndc_y)
         look, up, right = self.frame()
         _ = up, right
@@ -1305,6 +1446,11 @@ def _import_gl(ui=True):
         import numpy as np
         import pyglet
 
+        # pyglet checks glGetError after every GL call by default (~5 us each in Python).
+        # That dominates frame time with thousands of draws; opt back in with CAMBER_DEBUG_GL=1.
+        # Only effective before pyglet's GL bindings are first imported.
+        if not os.environ.get("CAMBER_DEBUG_GL"):
+            pyglet.options.debug_api = False
         if not ui:
             return pyglet, np, None
         from .gui import UI
@@ -1400,9 +1546,10 @@ def _curve_adjacent_patches(name):
     return tuple(_naming.qualify(owner, patch) for patch in patches)
 
 
-def pick_name(packed, origin, direction, point_r, curve_r, packeds=None, clip_plane=None):
+def pick_name(packed, origin, direction, point_r, curve_r, packeds=None, clip_plane=None, hidden=()):
     """Return the nearest visible named point, curve, or surface patch."""
     scenes = list(packeds) if packeds is not None else (packed,)
+    hidden = hidden or ()
     cat_name = None
     cat_kind = None
     cat_depth = float("inf")
@@ -1412,22 +1559,20 @@ def pick_name(packed, origin, direction, point_r, curve_r, packeds=None, clip_pl
     for scene in scenes:
         if scene is None:
             continue
+        catalog, catalog_index = visible_catalog(scene, hidden)
         name, kind, depth = _pick.nearest_hit(
-            scene["catalog"], origin, direction, point_r, curve_r,
-            scene.get("catalog_index"), clip_plane)
+            catalog, origin, direction, point_r, curve_r, catalog_index, clip_plane)
         if name:
             pri = 0 if kind == _pick.KIND_POINT else 1
             best_pri = 0 if cat_kind == _pick.KIND_POINT else 1
             if cat_name is None or (pri, depth) < (best_pri, cat_depth):
                 cat_name, cat_kind, cat_depth, cat_scene = name, kind, depth, scene
-        query = scene.get("triangle_cache")
-        if query is None:
-            query = scene["triangle_cache"] = build_triangle_cache(scene["mesh_pos"], scene["mesh_idx"])
-        fi, dist, _ = query.ray(origin, direction, clip_plane=clip_plane)
-        if fi >= 0:
-            if dist < surf_depth:
-                surf_depth = dist
-                surf_name = scene["face_names"][fi]
+        if scene.get("triangle_cache") is None and scene.get("mesh_pos") is not None:
+            scene["triangle_cache"] = build_triangle_cache(scene["mesh_pos"], scene["mesh_idx"])
+        fi, dist = first_visible_triangle(scene, origin, direction, hidden, clip_plane)
+        if fi >= 0 and dist < surf_depth:
+            surf_depth = dist
+            surf_name = scene["face_names"][fi]
     picked_name = cat_name
     if cat_name and cat_kind == _pick.KIND_POINT and cat_scene is not None:
         cat_name = cat_scene.get("point_proxy_by_name", {}).get(cat_name, cat_name)

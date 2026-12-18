@@ -5,6 +5,7 @@ and + / - / & on solids.
 
 A CadQuery-shaped fluent wrapper lives in ``camber.cqcompat``
 (``from camber.cqcompat import Workplane``).
+The OpenGL viewer and image rendering require ``cambercad[view]``.
 """
 
 from .vec import vec2, vec3
@@ -48,27 +49,30 @@ from .api import (
     set_progress_log,
 )
 
-def show(obj, *, title="Camber", colors=None, checker=None):
-    """Open the CAD viewer. ``checker=True`` shows UV checks with any palette.
+def show(obj, *, title="Camber", colors=None, checker=None, edges=True, points=True, quality="high", fps=False):
+    """Open the CAD viewer with optional colors, overlays, quality, and FPS display.
 
-    ``checker=None`` preserves the default: on unless custom colors are supplied.
+    ``edges`` and ``points`` toggle the named geometry overlays. ``quality`` can
+    be ``"high"``, ``"balanced"``, or ``"fast"``. ``checker=True`` shows UV checks
+    with any palette; ``None`` enables them only when custom colors are absent.
     """
     from .host import run_solid
-    run_solid(obj, title=title, colors=colors, checker=checker)
+    run_solid(obj, title=title, colors=colors, checker=checker, edges=edges, points=points, quality=quality, fps=fps)
 
-from .render import render_views
+from .render import render_views, render_image, get_backend
 from .inspection import section, Section, Measurement
 from . import modeling
 from .modeling import load_component
+from .scene_cache import cached_scene
 
 __all__ = [
     "Part", "PartOperation", "AssemblyConstraint", "AssemblyConstraintDatum", "Sketch", "SketchCurve", "Solid", "Surface", "ProjectedSketch", "Frame", "Curve3D", "LoftOptions",
     "AssemblySolveResult", "MateResidual", "Interference", "Assembly", "AssemblyLeaf", "AssemblyOccurrence", "AssemblyPart", "AssemblyPointDatum", "AssemblyAxisDatum", "AssemblyPlaneDatum",
-    "vec2", "vec3", "EntityName", "show", "render_views", "frame_from_axis",
+    "vec2", "vec3", "EntityName", "show", "render_views", "render_image", "get_backend", "frame_from_axis",
     "section", "Section", "Measurement",
     "BOOLEAN_UNION", "BOOLEAN_SUBTRACT", "BOOLEAN_INTERSECT",
     "RayHit", "triangulate", "signed_area", "is_ccw", "point_in_polygon",
     "convex_hull", "tessellate_bezier", "text_outlines",
     "set_progress_log", "progress_log_enabled",
-    "modeling", "load_component",
+    "modeling", "load_component", "cached_scene",
 ]

@@ -165,11 +165,11 @@ public sealed class LoftPointClosureTests : IDisposable
     }
 
     [Fact]
-    public void RealBoardRoundedEndsRetainTheirFiniteSectionsAndCloseSmoothly()
+    public void LongRoundedEndsRetainTheirFiniteSectionsAndCloseSmoothly()
     {
         var api=new GeoAPI(new Box3D(new Vec3D(-50),new Vec3D(50)),.01);
-        (double x,double z,double width,double height)[] data=[(-220,785,115,17.5),(-150,778,190,20),
-            (0,778,220,20),(350,778,225,20),(570,778,180,18)];
+        (double x,double z,double width,double height)[] data=[(-200,7,100,16),(-120,0,180,21),
+            (0,0,210,22),(320,0,230,21),(550,0,160,17)];
         var sections=new List<PlotterSketcherCoordSys>();
         foreach(var (x,z,a,b) in data)
         {
@@ -186,9 +186,10 @@ public sealed class LoftPointClosureTests : IDisposable
             sketch.AddArc(P(-a,-b+r),P(-a+r-m,-b+r-m),P(-a+r,-b));
             sections.Add(sketch);
         }
+        var start=new Vec3D(-240,0,10);
         var solid=api.Loft(sections,new LoftOptions { CorrespondenceMode=LoftCorrespondenceMode.MatchingVertices,
-            StartPoint=new(-250,0,790),EndPoint=new(650,0,780) },"board",.01);
+            StartPoint=start,EndPoint=new(620,0,3) },"board",.02);
         Assert.True(MeshAnalysis.IsWatertightMesh(solid.Mesh.PrecisionPositions,solid.Mesh.Triangles));
-        Assert.InRange((solid.surfaceMetaData["board-StartCap"].NurbsSurface.Evaluate(.2,1)-new Vec3D(-250,0,790)).Length(),0,1e-10);
+        Assert.InRange((solid.surfaceMetaData["board-StartCap"].NurbsSurface.Evaluate(.2,1)-start).Length(),0,1e-10);
     }
 }

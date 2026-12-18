@@ -28,6 +28,7 @@ if ($LASTEXITCODE -ne 0) { throw "Python package staging failed." }
 
 $readme = Join-Path $repoRoot "README.md"
 python (Join-Path $root "patch_wheel_metadata.py") $pkg $readme $WheelVersion
+if ($LASTEXITCODE -ne 0) { throw "Wheel metadata generation failed." }
 
 python -c "import setuptools, wheel, cffi"
 if ($LASTEXITCODE -ne 0) {
@@ -56,11 +57,7 @@ try {
     Get-ChildItem -Filter "cambercad-*.whl" | ForEach-Object {
         # Native AOT + cffi ABI: one wheel per OS, any CPython 3.10+.
         & python -m wheel tags --remove --python-tag py3 --abi-tag none --platform-tag $plat $_.Name
-        if ($LASTEXITCODE -ne 0) {
-            if ($_.Name -match '^cambercad-([^-]+)-py3-none-any\.whl$') {
-                Rename-Item $_.Name "cambercad-$($Matches[1])-py3-none-$plat.whl"
-            }
-        }
+        if ($LASTEXITCODE -ne 0) { throw "Wheel tagging failed." }
     }
     Get-ChildItem -Filter "cambercad-*.whl" | ForEach-Object {
         $dest = Join-Path $dist $_.Name

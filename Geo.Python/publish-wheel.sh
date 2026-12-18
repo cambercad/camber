@@ -45,32 +45,21 @@ fi
 # Auto-relaunch from a Linux-filesystem copy when needed.
 if [[ "$ROOT" == /mnt/* ]] && [[ "${CAMBER_LINUX_RELAUNCHED:-0}" != "1" ]]; then
   WIN_REPO="$REPO_ROOT"
-  BUILD_ROOT="${CAMBER_LINUX_BUILD:-$HOME/camber-linux-build}"
+  BUILD_PARENT="${CAMBER_LINUX_BUILD:-$HOME/camber-linux-build}"
+  mkdir -p "$BUILD_PARENT"
+  BUILD_ROOT="$(mktemp -d "$BUILD_PARENT/release.XXXXXXXX")"
   echo "==> Source is on /mnt/*; copying to $BUILD_ROOT for a reliable Linux build..."
-  rm -rf "$BUILD_ROOT"
-  mkdir -p "$BUILD_ROOT"
-  rsync -a \
-    --exclude 'bin/' \
-    --exclude 'obj/' \
-    --exclude '.venv/' \
-    --exclude 'venv/' \
-    --exclude 'dist/' \
-    --exclude 'Geo.Python/dist/' \
-    --exclude 'Geo.Python/python_project_root/' \
-    --exclude 'Geo.Python/_wheel_stage/' \
-    --exclude 'Geo.Python/_wheel_venv/' \
-    --exclude 'Geo.Python/python/tests/tmp*/' \
-    --exclude '.pytest_cache/' \
-    --exclude '**/.pytest_cache/' \
-    --exclude 'Geo.Python/**/__pycache__/' \
-    --exclude '.git/' \
-    --exclude '.vs/' \
-    "$WIN_REPO/" "$BUILD_ROOT/"
+  git -C "$WIN_REPO" ls-files --deduplicate --cached --others --exclude-standard -z |
+    rsync -a --from0 --files-from=- --ignore-missing-args "$WIN_REPO/" "$BUILD_ROOT/"
   sed -i 's/\r$//' "$BUILD_ROOT/Geo.Python/publish-wheel.sh" || true
   export CAMBER_LINUX_RELAUNCHED=1
   export CAMBER_WIN_DIST="$WIN_REPO/dist"
   export CAMBER_SOURCE_GIT_ROOT="$WIN_REPO"
-  bash "$BUILD_ROOT/Geo.Python/publish-wheel.sh" "$@"
+  RELAUNCH_ARGS=(--runtime "$RUNTIME" --configuration "$CONFIGURATION" --version "$WHEEL_VERSION")
+  if [[ "$BOOTSTRAP" -eq 1 ]]; then
+    RELAUNCH_ARGS+=(--bootstrap)
+  fi
+  bash "$BUILD_ROOT/Geo.Python/publish-wheel.sh" "${RELAUNCH_ARGS[@]}"
   mkdir -p "$WIN_REPO/dist"
   cp -f "$BUILD_ROOT/dist"/cambercad-*.whl "$WIN_REPO/dist/"
   echo "Copied wheels to $WIN_REPO/dist:"
@@ -107,7 +96,9 @@ have_dotnet() {
 }
 
 ensure_path() {
-  if [[ -x "$HOME/.dotnet/dotnet" ]]; then
+  if [[ -n "${DOTNET_ROOT:-}" && -x "$DOTNET_ROOT/dotnet" ]]; then
+    export PATH="$DOTNET_ROOT:$PATH"
+  elif [[ -x "$HOME/.dotnet/dotnet" ]]; then
     export DOTNET_ROOT="$HOME/.dotnet"
     export PATH="$HOME/.dotnet:$PATH"
   fi
@@ -183,13 +174,7 @@ esac
 (
   cd "$STAGE"
   for whl in cambercad-*.whl; do
-    python -m wheel tags --remove --python-tag py3 --abi-tag none --platform-tag "$PLAT" "$whl" || {
-      if [[ "$whl" == *-py3-none-any.whl ]]; then
-        ver="${whl#cambercad-}"
-        ver="${ver%-py3-none-any.whl}"
-        mv -f "$whl" "cambercad-${ver}-py3-none-${PLAT}.whl"
-      fi
-    }
+    python -m wheel tags --remove --python-tag py3 --abi-tag none --platform-tag "$PLAT" "$whl"
   done
 )
 

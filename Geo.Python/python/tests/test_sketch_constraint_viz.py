@@ -196,7 +196,7 @@ class GeometricGlyphTests(unittest.TestCase):
         actions = curves + [{"kind": "equal", "curves": [0, 1]}]
         overlay = build_constraint_overlay(actions, curves)
         texts = [t for t, _xy in _labels_of(overlay, "cons")]
-        self.assertEqual(["=", "="], texts)
+        self.assertEqual(["=L", "=L"], texts)
 
     def test_concentric_two_rings_and_cross(self):
         curves = [

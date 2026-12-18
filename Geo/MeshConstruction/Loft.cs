@@ -397,6 +397,22 @@ namespace Geo
             bool matchedCurves = prepared[0].MatchedCurve != null;
             int matchedCount = matchedCurves ? prepared[0].MatchedCurveNames.Count :
                 closedForCaps ? polys[0].Count : polys[0].Count - 1;
+            // One smooth side has no crease columns to preserve. Its adaptive
+            // leaves already satisfy the deviation bound; a tensor-product grid
+            // would repeat every local split over the whole surface.
+            bool everyProfileHasCurve = true;
+            for (int i = 0; i < prepared.Count; i++)
+                everyProfileHasCurve &= prepared[i].MatchedCurve != null;
+            if (matchingVertices && everyProfileHasCurve
+                && output.LoftSideSupportFactory != null && closedForCaps && options.CapEnds
+                && output.StartPointCap == null && output.EndPointCap == null && !options.HasShapeControls)
+            {
+                int groups = TryEmitAdaptiveSurfaceLoft(converter, prepared, loftTessellationTolerance,
+                    vertices, normals, uv, precisePositions, triangles, triangleGroups, triangleGroupToName,
+                    output, loftName, baseGroupIndex, systems, polys);
+                if (groups > 0)
+                    return groups;
+            }
             List<double> uColumns;
             List<UColumnKind> colKinds;
             int m;
@@ -545,26 +561,10 @@ namespace Geo
                 if (m < 3)
                     throw new InvalidOperationException("Loft with caps requires at least three samples along the profile (ProfileSamplesU >= 3).");
 
-                Vec3D nStart = -systems[0].Z.Normalized() * (Polygon.IsPolygonCCW(polys[0]) ? 1 : -1);
-                Vec3D nEnd = systems[pCount - 1].Z.Normalized() * (Polygon.IsPolygonCCW(polys[^1]) ? 1 : -1);
-                if (output.StartPointCap != null)
-                    EmitPointCap(output.StartPointCap, uColumns, startRim, startCapGroup, converter,
-                        vertices, normals, uv, precisePositions, triangles, triangleGroups);
-                else EmitPlanarCapFromSketch2D(
-                    profileSketch2D[0], startRim, nStart, flipWinding: false, startCapGroup,
-                    options.CapTriangulation,
-                    converter, vertices, normals, uv, precisePositions, triangles, triangleGroups);
-                if (output.EndPointCap != null)
-                    EmitPointCap(output.EndPointCap, uColumns, endRim, endCapGroup, converter,
-                        vertices, normals, uv, precisePositions, triangles, triangleGroups);
-                else EmitPlanarCapFromSketch2D(
-                    profileSketch2D[pCount - 1], endRim, nEnd, flipWinding: true, endCapGroup,
-                    options.CapTriangulation,
-                    converter, vertices, normals, uv, precisePositions, triangles, triangleGroups);
-
-                triangleGroupToName[startCapGroup] = EntityNaming.LoftStartCap(loftName);
-                triangleGroupToName[endCapGroup] = EntityNaming.LoftEndCap(loftName);
-                EnsurePositiveVolume(vertices, triangles, normals);
+                EmitLoftEndCaps(output, loftName, systems, polys,
+                    profileSketch2D[0], startRim, profileSketch2D[pCount - 1], endRim,
+                    uColumns, options.CapTriangulation, startCapGroup,
+                    converter, vertices, normals, uv, precisePositions, triangles, triangleGroups, triangleGroupToName);
                 return sideCount + 2;
             }
 

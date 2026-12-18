@@ -677,6 +677,7 @@ class Sketch(object):
         return self
 
     def copy(self):
+        """Return a separate sketch with the same wire geometry and tags."""
         result = Sketch(self._parent)
         result._wires = list(self._wires)
         result._selected_vertex_points = (None if self._selected_vertex_points is None
@@ -1090,12 +1091,15 @@ class Sketch(object):
         return self
 
     def __sub__(self, other):
+        """Subtract the right sketch's planar regions without modifying either sketch."""
         return self.copy().face(other, mode="s")
 
     def __add__(self, other):
+        """Union both sketches' planar regions without modifying either sketch."""
         return self.copy().face(other, mode="a")
 
     def __and__(self, other):
+        """Intersect both sketches' planar regions without modifying either sketch."""
         return self.copy().face(other, mode="i")
 
     def push(self, locs):

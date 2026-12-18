@@ -18,7 +18,20 @@ if (mode == "hex_bolt_once")
 }
 if (mode == "hex_bolt")
 {
+    if (RationalAllocStats.Enabled)
+        RationalAllocStats.Reset();
     Measure("hex_bolt", () => RunHexBolt());
+    if (RationalAllocStats.Enabled)
+        Console.WriteLine(JsonSerializer.Serialize(new { name = "rational_alloc_stats", stats = RationalAllocStats.Format() }));
+    return;
+}
+if (mode == "hex_bolt_stats")
+{
+    // Force stats path even if the env var was not set before type init... Env is read at type init.
+    RationalAllocStats.Reset();
+    Measure("hex_bolt", () => RunHexBolt());
+    Console.WriteLine(JsonSerializer.Serialize(new { name = "rational_alloc_stats", stats = RationalAllocStats.Format(),
+        enabled = RationalAllocStats.Enabled }));
     return;
 }
 if (mode == "hex_bolt_verify")
@@ -93,14 +106,14 @@ static long RunHexBolt(bool verify = false)
     const double length = 0.035, diameter = 0.010, headHeight = 0.0064, flats = 0.016;
     GeoAPI.Clear();
     var part = new GeoAPI(new Box3D(new Vec3D(-0.5), new Vec3D(0.5)), deviation);
-    double shankRadius = 0.5 * diameter + 0.5 * mm;
+    const double pitch = 0.0015;
+    double h = Math.Sqrt(3.0) / 2.0 * pitch;
+    double shankRadius = 0.5 * diameter + 0.125 * h - pitch / 16.0;
     double top = length + headHeight, circumRadius = flats / Math.Sqrt(3);
     double overlap = Math.Clamp(10 * deviation, 0.05 * mm, 0.2 * mm);
     overlap = Math.Min(overlap, 0.025 * Math.Min(length, headHeight));
     var shank = part.CreateCylinder(new CoordinateSystem(new Vec3D(0)), shankRadius, length + overlap, deviation, "bolt_shank");
-    double washerHeight = Math.Max(0.22 * diameter, 0.55 * mm);
-    var washer = part.CreateCylinder(new CoordinateSystem(new Vec3D(0, 0, length - washerHeight)),
-        0.25 * flats, washerHeight + overlap, deviation, "bolt_washer");
+    double threadOuter = shankRadius + 0.002;
     var hex = part.GetPlotterSketcher(new CoordinateSystem(new Vec3D(0, 0, length - overlap)), "bolt_head_profile");
     for (int i = 0; i < 6; i++)
     {
@@ -109,7 +122,7 @@ static long RunHexBolt(bool verify = false)
             new Vec2D(circumRadius * Math.Cos(b), circumRadius * Math.Sin(b)));
     }
     var head = part.Extrude(hex, headHeight + overlap, deviation, "bolt_head");
-    var body = part.Boolean(part.Boolean(shank, washer, BooleanOp.Union, "bolt_u1"), head, BooleanOp.Union, "bolt_u2");
+    var body = part.Boolean(shank, head, BooleanOp.Union, "bolt_body");
     var meridian = new CoordinateSystem(new Vec3D(0), new Vec3D(0, 0, 1),
         new Vec3D(1, 0, 0), new Vec3D(0, 1, 0));
     double flatTop = 0.5 * flats * 0.96;
@@ -131,11 +144,17 @@ static long RunHexBolt(bool verify = false)
         new Vec2D(0, shankRadius - tipAxial), new Vec2D(0, 0));
     var withTip = part.Boolean(withChamfer,
         part.Revolve(tipSketch, 2 * Math.PI, deviation, "bolt_tipChamferCut"), BooleanOp.Subtract, "bolt_tipChamfer");
-    var threadAxis = new CoordinateSystem(new Vec3D(0, 0, length),
+    double washerH = 0.7 * mm;
+    double washerR = 0.45 * flats;
+    double zWasher = length - washerH;
+    var threadAxis = new CoordinateSystem(new Vec3D(0, 0, zWasher),
         new Vec3D(0, 1, 0), new Vec3D(1, 0, 0), new Vec3D(0, 0, -1));
-    var thread = part.CreateMetricThreadForBoltNegative(threadAxis, diameter, 0.0015, length,
-        deviation, true, "bolt_threadNeg", shankRadius + 0.002);
-    var bolt = part.Boolean(withTip, thread, BooleanOp.Subtract, "bolt");
+    var thread = part.CreateMetricThreadForBoltNegative(threadAxis, diameter, pitch, Math.Max(zWasher, 2 * pitch),
+        deviation, true, "bolt_threadNeg", threadOuter);
+    var threaded = part.Boolean(withTip, thread, BooleanOp.Subtract, "bolt_threaded");
+    var washer = part.CreateCylinder(new CoordinateSystem(new Vec3D(0, 0, zWasher)),
+        washerR, washerH + overlap, deviation, "bolt_washer_face");
+    var bolt = part.Boolean(threaded, washer, BooleanOp.Union, "bolt");
     if (verify)
     {
         var mesh = bolt.Mesh;

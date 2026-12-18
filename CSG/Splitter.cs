@@ -53,9 +53,6 @@ namespace CSG
         /// <returns>List of Surfaces, one for each connected region. GroupIdPerTriangle is preserved and inherited during subdivision.</returns>
         public static List<Surface> SplitUsingLineStrip(Surface surface, List<List<LineSegmentOnTriangle>> trimCurves, bool throwOnInvalidTriangleIndex = false, bool validateTrimCurves = false)
         {
-            // Step 1: Initialize point creator with surface points
-            NewPointCreator newPoints = new NewPointCreator();
-            
             // Require precise points for exact arithmetic
             List<Rat3Hybrid> sourcePoints = surface.PointsPrecise;
             if (sourcePoints == null)
@@ -69,7 +66,10 @@ namespace CSG
             {
                 throw new ArgumentException("Surface.GroupIdPerTriangle must be provided and have the same count as Triangles.");
             }
-            
+
+            NewPointCreator newPoints = NewPointCreator.Rent();
+            try
+            {
             // Add all points to the point creator
             int[] pointMap = new int[sourcePoints.Count];
             for (int i = 0; i < sourcePoints.Count; i++)
@@ -247,6 +247,11 @@ namespace CSG
             }
             
             return result;
+            }
+            finally
+            {
+                NewPointCreator.Return(newPoints);
+            }
         }
         
         /// <summary>

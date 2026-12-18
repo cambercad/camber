@@ -20,11 +20,15 @@ Run from the repository root with the installed Camber wheel:
 .\.venv\Scripts\python.exe Geo.Python\python\examples\pto_shaft\assembly.py --cutaway
 .\.venv\Scripts\python.exe Geo.Python\python\examples\pto_shaft\assembly.py --detail
 .\.venv\Scripts\python.exe Geo.Python\python\examples\pto_shaft\assembly.py --obj --no-show
+.\.venv\Scripts\python.exe Geo.Python\python\examples\pto_shaft\assembly.py --cached-view
 ```
 
 The script writes `pto_shaft_showcase.png` and `pto_joint_detail.png` beside
 itself and opens Camber's existing viewer. `--no-show` renders without opening
 a window; `--no-render` skips image capture.
+`--cached-view` skips image/OBJ export and reuses a binary scene on later runs;
+it still supports named picking and measurements. Edit any PTO source file to
+invalidate that scene.
 `--obj` writes one Wavefront OBJ with a separate named object for every
 assembled part occurrence, including the bearing cartridge internals.
 

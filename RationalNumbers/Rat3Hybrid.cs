@@ -297,6 +297,12 @@
             );
         }
 
+        /// <summary>Exact: <c>Cross(u, v) == Zero</c> without allocating a cross product.</summary>
+        public static bool AreParallel(in Rat3Hybrid u, in Rat3Hybrid v) =>
+            BigRationalHybrid.SignOf2D(u.Y, u.Z, v.Y, v.Z) == 0 &&
+            BigRationalHybrid.SignOf2D(u.Z, u.X, v.Z, v.X) == 0 &&
+            BigRationalHybrid.SignOf2D(u.X, u.Y, v.X, v.Y) == 0;
+
         public static BigRationalHybrid Abs(BigRationalHybrid x)
         {
             if (x < BigRationalHybrid.Zero)

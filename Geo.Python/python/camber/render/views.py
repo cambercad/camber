@@ -16,11 +16,11 @@ VIEWS = {
 }
 
 
-def render_views(obj, path, *, views=None, tile_size=(1600, 1200), columns=3, colors=None, individual=False, checker=False):
-    """Save an orthographic contact sheet and return its Path.
+def render_views(obj, path, *, views=None, tile_size=(1600, 1200), columns=3, colors=None, individual=False, checker=False, backend="gl"):
+    """Save an orthographic contact sheet and return its path; ``individual=True`` also saves each view.
 
-    Uses Camber's existing pyglet renderer; no additional packages. Defaults
-    to six cube sides and two isometrics. ``views`` may be a list of preset
+    Requires ``cambercad[view]``. Defaults to six cube sides and two isometrics.
+    ``views`` may be a list of preset
     names or a mapping ``label: (eye_direction, up_direction)``. ``colors``
     maps shell-style entity name patterns to RGB triples in [0, 1], with the
     last matching pattern winning. The interactive ``camber.show`` accepts
@@ -35,16 +35,21 @@ def render_views(obj, path, *, views=None, tile_size=(1600, 1200), columns=3, co
     Set ``individual=True`` to also save each full-resolution view beside the
     sheet as ``<stem>_01.png``, etc., in the selected view order. This allows
     close inspection without downscaling a large contact sheet.
+
+    ``backend`` must be ``"gl"`` for orthographic contact sheets. For a
+    perspective still, use :func:`camber.render.render_image`.
     """
     import numpy as np
-    from . import glview as g
-    from .host import Viewer
+    from .. import glview as g
+    from .gl_backend import GLBackend
 
+    if backend not in (None, "gl"):
+        raise ValueError("render_views contact sheets require backend='gl'")
     if columns < 1 or int(columns) != columns:
         raise ValueError("columns must be a positive integer")
     if len(tile_size) != 2 or any(int(v) != v or v < 64 for v in tile_size):
         raise ValueError("tile_size must contain two integer dimensions >= 64")
-    from .inspection import Section
+    from ..inspection import Section
     if views is None and isinstance(obj, Section):
         views = {"Section": (tuple(obj.plane.z), tuple(obj.plane.y)),
                  "Section isometric": (tuple(obj.plane.z + obj.plane.x * .7 + obj.plane.y * .4), tuple(obj.plane.y))}
@@ -65,16 +70,11 @@ def render_views(obj, path, *, views=None, tile_size=(1600, 1200), columns=3, co
     packed = g.pack_scene(g._as_scene(obj), colors=colors)
     if not packed["mesh_pos"]:
         raise ValueError("render_views requires nonempty solid geometry")
-    viewer = Viewer("Camber image capture", visible=False, size=tile_size)
+    backend_impl = GLBackend(size=tile_size, checker=bool(checker), show_overlays=False)
     try:
-        viewer.set_solid(packed)
+        backend_impl.set_packed(packed)
+        viewer = backend_impl.viewer
         viewer.inspection = obj if isinstance(obj, Section) else None
-        viewer.checker = bool(checker)
-        # Engineering outlines and anchor glyphs obscure thin spokes and chain links.
-        for part in viewer._solid["parts"]:
-            for key in ("line", "line_cap", "point"):
-                viewer._delete(part.get(key))
-                part[key] = None
         viewer.camera.fit(*packed["bounds"])
         positions = np.asarray(packed["mesh_pos"])
         center = (positions.min(axis=0) + positions.max(axis=0)) / 2
@@ -96,6 +96,7 @@ def render_views(obj, path, *, views=None, tile_size=(1600, 1200), columns=3, co
             cam.eye = tuple(center + shift + direction * radius * 4)
             cam.zoom = max((upper[1]-lower[1])/2, (upper[0]-lower[0])/2/cam.aspect, 1e-6)*1.14
             cam._clip(radius, radius*4)
+            # Orthographic capture goes through the viewer directly.
             tiles.append(viewer.capture_rgba(label))
         height, width = tiles[0].shape[:2]
         cols = min(int(columns), len(tiles))
@@ -119,4 +120,4 @@ def render_views(obj, path, *, views=None, tile_size=(1600, 1200), columns=3, co
                     single.save(str(individual_path), file=target)
         return path
     finally:
-        viewer.close()
+        backend_impl.close()

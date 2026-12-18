@@ -1215,14 +1215,19 @@ class UI:
         self._current = p
         self._shown.append(p)
         bg = list(self._color(7,self.theme["window"]))
+        bg_alpha = None
         if "alpha" in self._next:
-            bg[3] = round(self._next["alpha"]*255)
+            bg_alpha = round(self._next["alpha"]*255)
+            bg[3] = bg_alpha
         self._next.clear()
         p.background_index = len(self._commands)
         if not flags & 256:
             self._emit("rect", (x,y), (x+w,y+h), tuple(bg), clip=False)
         if p.title_h:
-            self._emit("rect", (x,y),(x+w,y+26), self._color(1,self.theme["title"]), clip=False)
+            title_bg = list(self._color(1, self.theme["title"]))
+            if bg_alpha is not None:
+                title_bg[3] = bg_alpha
+            self._emit("rect", (x,y),(x+w,y+26), tuple(title_bg), clip=False)
             if not flags & 8:
                 if self._button_at((x+3,y+3,20,20), title+"/collapse", "▸" if p.collapsed else "▾",
                                    clip_content=False, tab_stop=False):
@@ -1423,6 +1428,29 @@ class UI:
         scrollbar = 14 if getattr(p, "max_scroll", 0) and not getattr(p, "flags", 0) & 32 else 0
         return (max(0,p.rect[0]+p.rect[2]-p.cursor[0]-p.padding[0]-scrollbar),
                 max(0,p.rect[1]+p.rect[3]-p.cursor[1]-p.padding[1]))
+
+    def Dummy(self, width, height):
+        """Reserve empty layout space."""
+        return self._item(width, height)
+
+    def ListClipper(self, count, row_height):
+        """Row range [first, last) of a uniform list that can be seen in the current panel.
+
+        Submit only those rows and reserve the rest with `SkipRows`; a thousand-row list then costs
+        a few dozen widgets per frame instead of a thousand.
+        """
+        p = self._current
+        pitch = row_height + p.spacing[1]
+        _, top, _, height = self._clip(p)
+        first = max(0, int((top - p.cursor[1]) // pitch) - 1)
+        last = min(count, int((top + height - p.cursor[1]) // pitch) + 2)
+        return first, max(first, last)
+
+    def SkipRows(self, count, row_height):
+        """Advance the layout over ``count`` rows of ``row_height`` without drawing them."""
+        if count > 0:
+            spacing = self._current.spacing[1]
+            self._item(1, count * (row_height + spacing) - spacing)
 
     def GetWindowPos(self):
         return self._current.rect[:2]
@@ -2323,7 +2351,7 @@ class UI:
                 layout.delete()
         else:
             size = (width,count*(font_size+3))
-        if len(self._measurements) >= 512:
+        if len(self._measurements) >= 32768:
             self._measurements.clear()
         self._measurements[identity] = size
         return size
@@ -2797,7 +2825,11 @@ class UI:
         from pyglet.graphics.api import gl
         if self._current is not None:
             self.End()
-        commands = [command for command in self._dock_chrome()+self._commands+self._foreground
+        ww, wh = self.window.get_size()
+        edge = self.theme["input_border"]  # neutral mid-gray, visible on light and dark
+        outline = [("rect", a, None) for a in (((0,0),(ww,1),edge), ((0,wh-1),(ww,wh),edge),
+                                               ((0,0),(1,wh),edge), ((ww-1,0),(ww,wh),edge))]
+        commands = [command for command in self._dock_chrome()+self._commands+self._foreground+outline
                     if self._command_visible(command)]
         if self._batch is None:
             self._batch = pyglet.graphics.Batch()
@@ -2872,6 +2904,16 @@ class UI:
             if i < len(self._cache):
                 old, obj = self._cache[i]
                 if old == signature:
+                    continue
+                if (obj is not None and kind in ("text", "text_align") and old[0] == kind
+                        and old[2:] == signature[2:] and old[1][1:] == args[1:]):
+                    # Same label, only moved (e.g. the view cube while orbiting): re-laying out
+                    # glyphs costs far more than updating the anchor.
+                    lx = round(args[0][0]*sx)/sx
+                    ly = round(args[0][1]*sy)/sy
+                    obj.x = lx
+                    obj.y = self.window.height-ly+(2 if kind == "text_align" else 0)
+                    self._cache[i] = (signature, obj)
                     continue
                 color_index = color_slots.get(kind)
                 if (obj is not None and color_index is not None and old[0] == kind

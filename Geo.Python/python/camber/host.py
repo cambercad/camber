@@ -3,6 +3,7 @@
 import ctypes
 import math
 import sys
+import time
 
 from . import glview as _g
 from .clipboard import copy_to_clipboard, create_window
@@ -166,6 +167,21 @@ class Viewer(object):
             self._hidden_parts = set()
             self._wireframe = False
             self.checker = True
+            self.show_edges = True
+            self.show_points = True
+            self.show_fps = False
+            self.quality = "high"           # "high" | "balanced" | "fast"
+            self.adaptive_quality = False
+            self._busy_until = 0.0
+            self._frame_stamp = time.monotonic()
+            self._frame_count = 0
+            self._fps = 0.0
+            self._title_text = title
+            self._split_cache = None
+            self._source_packed = None
+            self._applied_hidden = frozenset()
+            self._span_cache = {}
+            self._last_highlight = ([], [])
             self._solid_transparent = False
             self.section_plane = None
             self.section_fill = True
@@ -231,11 +247,82 @@ class Viewer(object):
         except Exception:
             pass
 
-    def _draw(self, prog, vl):
+    def _draw(self, prog, vl, ranges=None):
         if vl is None:
             return
         prog.use()
-        vl.draw(self._triangles)
+        if ranges is None:
+            vl.draw(self._triangles)
+            return
+        if not ranges:
+            return
+        domain = vl.domain
+        original = domain.draw_subset
+        def draw_subset(mode, vertex_list):
+            self._draw_ranges(vertex_list, mode, ranges)
+        domain.draw_subset = draw_subset
+        try:
+            vl.draw(self._triangles)
+        finally:
+            domain.draw_subset = original
+
+    def _draw_ranges(self, vl, mode, ranges):
+        """Draw index or vertex spans of one already-uploaded buffer."""
+        from pyglet.graphics.api.gl import GLsizei, GLint, GLintptr, GLvoid
+        import ctypes
+        from pyglet.graphics.api.gl.enums import geometry_map
+        domain = vl.domain
+        ctx = domain._context
+        gl_mode = geometry_map[mode]
+        count = len(ranges)
+        if hasattr(vl, "index_count"):
+            stream = domain.index_stream
+            element = stream.index_element_size
+            base = vl.index_start
+            if count == 1:
+                start, size = ranges[0]
+                ctx.glDrawElements(gl_mode, int(size), stream.gl_type, (base + int(start)) * element)
+                return
+            offsets = [(base + int(start)) * element for start, _ in ranges]
+            sizes = (GLsizei * count)(*(int(size) for _, size in ranges))
+            pointers = (ctypes.POINTER(GLvoid) * count)(*(GLintptr * count)(*offsets))
+            ctx.glMultiDrawElements(gl_mode, sizes, stream.gl_type, pointers, count)
+            return
+        base = vl.start
+        if count == 1:
+            start, size = ranges[0]
+            ctx.glDrawArrays(gl_mode, base + int(start), int(size))
+            return
+        firsts = (GLint * count)(*(base + int(start) for start, _ in ranges))
+        sizes = (GLsizei * count)(*(int(size) for _, size in ranges))
+        ctx.glMultiDrawArrays(gl_mode, firsts, sizes, count)
+
+    def _span_payload(self, part, kind):
+        """Visible draw spans. None keeps the single full-buffer draw."""
+        hidden = getattr(self, "_applied_hidden", frozenset())
+        if not hidden:
+            return None
+        runs = (part.get("part_ranges") or {}).get(kind)
+        if not runs:
+            return None
+        cache = self._span_cache
+        key = (id(part), kind, hidden)
+        spans = cache.get(key)
+        if spans is None:
+            spans = []
+            for name, start, count in runs:
+                if count <= 0 or name in hidden:
+                    continue
+                if spans and spans[-1][0] + spans[-1][1] == start:
+                    spans[-1] = (spans[-1][0], spans[-1][1] + count)
+                else:
+                    spans.append((start, count))
+            spans = tuple(spans)
+            cache[key] = spans
+        return spans
+
+    def _draw_part(self, prog, part, kind):
+        self._draw(prog, None if part is None else part.get(kind), None if part is None else self._span_payload(part, kind))
 
     def _make_wire(self, verts, faces):
         # Wireframe reuses the indexed surface mesh at draw time. Expanding
@@ -256,8 +343,15 @@ class Viewer(object):
             return None
         if self._wants_keyboard():
             return None
-        if symbol == self._pyglet.window.key.W:
+        key = self._pyglet.window.key
+        if symbol == key.W:
             self._wireframe = not self._wireframe
+        elif symbol == key.L:
+            self.show_edges = not self.show_edges
+        elif symbol == key.O:
+            self.show_points = not self.show_points
+        elif symbol == key.G:
+            self.cycle_quality()
         elif symbol == self._pyglet.window.key.T:
             self.set_solid_transparent(not self._solid_transparent)
         return None
@@ -370,6 +464,7 @@ class Viewer(object):
         sx = self.camera.width / max(1, self.window.width)
         sy = self.camera.height / max(1, self.window.height)
         self.camera.viewport = (x*sx, y*sy, w*sx, h*sy)
+        self._note_interaction()
         self._draw_scene()
         self._bind_window()
         gl = self._gl
@@ -380,6 +475,7 @@ class Viewer(object):
         finally:
             gl.glDisable(gl.GL_BLEND)
             gl.glEnable(gl.GL_DEPTH_TEST)
+        self._count_frame()
 
     def fit_scene(self):
         """Frame the model on the current orientation and pull it inside the clip planes."""
@@ -395,10 +491,31 @@ class Viewer(object):
     def _viewport_context_menu(self):
         from .gui import MenuItem
         ui = self._ui
-        items = [MenuItem("Fit", shortcut="F")]
-        if ui.ContextMenu("Viewport", items) == (0,):
+        items = [
+            MenuItem("Fit", shortcut="F"),
+            None,
+            MenuItem("Edges", shortcut="L", checked=self.show_edges),
+            MenuItem("Points", shortcut="O", checked=self.show_points),
+            MenuItem("Wireframe", shortcut="W", checked=self._wireframe),
+            None,
+            MenuItem(f"Quality: {self.quality}", shortcut="G"),
+            MenuItem("Show FPS in title", checked=self.show_fps),
+        ]
+        choice = ui.ContextMenu("Viewport", items)
+        if choice == (0,):
             self.camera.cancel_turn()
             self.fit_scene()
+        elif choice == (2,):
+            self.show_edges = not self.show_edges
+        elif choice == (3,):
+            self.show_points = not self.show_points
+        elif choice == (4,):
+            self._wireframe = not self._wireframe
+        elif choice == (6,):
+            self.cycle_quality()
+        elif choice == (7,):
+            self.show_fps = not self.show_fps
+            self._apply_title()
         io = ui.GetIO()
         pos = tuple(getattr(io, "MousePos", (-1.0, -1.0)))
         if bool(io.MouseClicked[1]):
@@ -518,20 +635,37 @@ class Viewer(object):
         self.close()
 
     def set_solid(self, packed):
+        """Upload a packed scene as ONE merged GPU part.
+
+        Per-assembly-part vertex lists cost four draw calls each; with hundreds of parts the
+        frame time is all Python/driver call overhead. Hiding a part only changes the draw
+        ranges inside those buffers.
+        """
         self._hidden_parts = set()
+        self._applied_hidden = frozenset()
+        self._span_cache = {}
+        self._split_cache = None
         self._release_solid()
         if packed is None:
             self._solid = None
+            self._source_packed = None
             return
-        parts = []
-        for name, subset in _g.split_packed_by_part(packed):
-            gpu = self._upload_solid(subset)
-            gpu["name"] = name
-            parts.append(gpu)
-        self._solid = {"packed": packed, "parts": parts}
+        self._source_packed = packed
+        self._install_merged(packed)
+
+    def _install_merged(self, packed):
+        gpu = self._upload_solid(packed)
+        gpu["name"] = ""
+        self._solid = {"packed": self._source_packed, "parts": [gpu]}
 
     def set_hidden_parts(self, hidden):
-        self._hidden_parts = set(hidden or [])
+        hidden = frozenset(hidden or ())
+        self._hidden_parts = set(hidden)
+        if hidden == getattr(self, "_applied_hidden", None):
+            return
+        # The merged buffers stay on the GPU. The next frame draws different spans.
+        self._applied_hidden = hidden
+        self._span_cache = {}
 
     def _gpu_parts(self):
         solid = self._solid
@@ -760,6 +894,7 @@ class Viewer(object):
             out["point_base"] = base
         out["opaque_mesh"] = None
         out["selected_line"] = False
+        out["part_ranges"] = _g.part_draw_ranges(packed)
         out["name_ranges"] = {key: _name_ranges(packed.get(key) or ()) for key in
                               ("vert_names", "line_names", "line_cap_names", "point_names")}
         out["color_state"] = {}
@@ -799,6 +934,7 @@ class Viewer(object):
             pass
 
     def highlight_solid(self, selected, mate_refs=None):
+        self._last_highlight = (list(selected or []), list(mate_refs or []))
         solid = self._solid
         if solid is None:
             return
@@ -875,10 +1011,49 @@ class Viewer(object):
         )
 
     def set_title(self, text):
+        self._title_text = text
+        self._apply_title()
+
+    def _apply_title(self):
+        text = self._title_text
+        if self.show_fps and self._fps > 0.0:
+            text = f"{text}  [{self._fps:.0f} fps]"
         try:
             self.window.set_caption(text)
         except Exception:
             pass
+
+    def cycle_quality(self):
+        order = ("high", "balanced", "fast")
+        self.quality = order[(order.index(self.quality) + 1) % len(order)]
+
+    def _render_settings(self):
+        """(ssaa, msaa) for this frame. Navigation keeps the same preset."""
+        quality = self.quality
+        if quality == "fast":
+            return 1, 1
+        ssaa, msaa = max(int(_g._SSAA), 1), max(int(getattr(_g, "_MSAA", 1)), 1)
+        if quality == "balanced":
+            return 1, min(msaa, 4)
+        return ssaa, msaa
+
+    def _note_interaction(self):
+        io = self._ui.GetIO()
+        try:
+            busy = any(bool(io.MouseDown[i]) for i in range(3)) or abs(float(io.MouseWheel)) > 0.0
+        except Exception:
+            busy = False
+        if busy or self.camera._turn is not None:
+            self._busy_until = time.monotonic() + 0.25
+
+    def _count_frame(self):
+        self._frame_count += 1
+        now = time.monotonic()
+        if now - self._frame_stamp >= 0.5:
+            self._fps = self._frame_count / (now - self._frame_stamp)
+            self._frame_stamp, self._frame_count = now, 0
+            if self.show_fps:
+                self._apply_title()
 
     def _set_camera(self, view, proj, cam):
         light = _g._light_in_view(cam)
@@ -931,7 +1106,7 @@ class Viewer(object):
             self._mesh_prog["u_checker"] = False
             self._mesh_prog["u_alpha"] = 1.0
             for part in parts:
-                self._draw(self._mesh_prog, part.get("mesh"))
+                self._draw_part(self._mesh_prog, part, "mesh")
         finally:
             self._mesh_prog.use()
             self._mesh_prog["u_wireframe"] = False
@@ -1085,6 +1260,12 @@ class Viewer(object):
             self._gl_del(gl.glDeleteTextures, scene.get(key))
 
     def _max_rb_size(self):
+        cached = getattr(self, "_max_rb_cache", None)
+        if cached is None:
+            cached = self._max_rb_cache = self._query_max_rb_size()
+        return cached
+
+    def _query_max_rb_size(self):
         gl = self._gl
         buf = (ctypes.c_int * 1)()
         try:
@@ -1094,6 +1275,12 @@ class Viewer(object):
         return max(int(buf[0]), 1)
 
     def _max_samples(self):
+        cached = getattr(self, "_max_samples_cache", None)
+        if cached is None:
+            cached = self._max_samples_cache = self._query_max_samples()
+        return cached
+
+    def _query_max_samples(self):
         gl = self._gl
         buf = (ctypes.c_int * 1)()
         try:
@@ -1194,8 +1381,9 @@ class Viewer(object):
             scene["depth"] = depth
         return scene
 
-    def _ensure_scene(self, w, h):
-        samples = min(max(int(getattr(_g, "_MSAA", 4)), 1), self._max_samples())
+    def _ensure_scene(self, w, h, msaa=None):
+        wanted = getattr(_g, "_MSAA", 4) if msaa is None else msaa
+        samples = min(max(int(wanted), 1), self._max_samples())
         scene = self._scene
         if scene is not None and scene["w"] == w and scene["h"] == h and scene.get("samples") == samples:
             return scene
@@ -1457,13 +1645,14 @@ class Viewer(object):
         if gpu is None:
             return
         a = rec["alpha"] if alpha is None else alpha
+        ranges = rec.get("ranges")
         if gpu["flat"]:
             c = rec["color"]
             self._flat_prog["u_color"] = (c[0], c[1], c[2], a)
-            self._draw(self._flat_prog, gpu["vl"])
+            self._draw(self._flat_prog, gpu["vl"], ranges)
             return
         self._mesh_prog["u_alpha"] = float(a)
-        self._draw(self._mesh_prog, gpu["vl"])
+        self._draw(self._mesh_prog, gpu["vl"], ranges)
 
     def _draw_overlay_list(self, recs, alpha=None):
         for rec in recs:
@@ -1585,7 +1774,7 @@ class Viewer(object):
                 gl.glStencilFunc(gl.GL_ALWAYS, 0, 0xff)
                 gl.glStencilOpSeparate(gl.GL_FRONT, gl.GL_KEEP, gl.GL_KEEP, gl.GL_INCR_WRAP)
                 gl.glStencilOpSeparate(gl.GL_BACK, gl.GL_KEEP, gl.GL_KEEP, gl.GL_DECR_WRAP)
-                self._draw(self._mesh_prog, part["mesh"])
+                self._draw_part(self._mesh_prog, part, "mesh")
                 gl.glColorMask(True, True, True, True)
                 gl.glDepthMask(True)
                 gl.glEnable(gl.GL_DEPTH_TEST)
@@ -1627,14 +1816,14 @@ class Viewer(object):
         fw, fh = cam.width, cam.height
         dist = _g._len(_g._sub(cam.eye, cam.center))
         cam._clip(max(cam.view_scale, 1e-3), max(dist, cam.view_scale))
-        ssaa = max(int(_g._SSAA), 1)
+        ssaa, msaa = self._render_settings()
         maxs = self._max_rb_size()
         while ssaa > 1 and (fw * ssaa > maxs or fh * ssaa > maxs):
             ssaa -= 1
         self._draw_ssaa = ssaa
         sw, sh = fw * ssaa, fh * ssaa
-        use_fbo = ssaa > 1 or int(getattr(_g, "_MSAA", 1)) > 1 or self.section_plane is not None
-        scene = self._ensure_scene(sw, sh) if use_fbo else None
+        use_fbo = ssaa > 1 or msaa > 1 or self.section_plane is not None
+        scene = self._ensure_scene(sw, sh, msaa) if use_fbo else None
         if scene is None:
             self._draw_fbo = getattr(self, "_capture_fbo", 0)
             self._draw_w = fw
@@ -1675,7 +1864,7 @@ class Viewer(object):
         if not self._solid_transparent:
             for part in parts:
                 if part.get("mesh") is not None:
-                    self._draw(self._mesh_prog, part["mesh"])
+                    self._draw_part(self._mesh_prog, part, "mesh")
         self._draw_section_caps(parts)
 
         opaque = []
@@ -1693,6 +1882,7 @@ class Viewer(object):
                     continue
                 translucent.append({
                     "alpha": _g._SURFACE_ALPHA,
+                    "ranges": self._span_payload(part, "mesh"),
                     "gpu": {
                         "vl": part["mesh"],
                         "flat": False,
@@ -1710,7 +1900,7 @@ class Viewer(object):
             self._draw_wireframe(parts)
 
         if parts:
-            draw_line_strip = any(part.get("line") is not None for part in parts)
+            draw_line_strip = self.show_edges and any(part.get("line") is not None for part in parts)
             if draw_line_strip:
                 use_line_union = scene is not None and scene.get("line_fbo")
                 if use_line_union:
@@ -1722,23 +1912,23 @@ class Viewer(object):
                     edge_r, cam,
                     depth_pull_px=_g._CURVE_DEPTH_PULL_PX)
                 for part in parts:
-                    self._draw(self._line_prog, part.get("line"))
+                    self._draw_part(self._line_prog, part, "line")
                 self._set_impostor(
                     self._point_prog, view, proj, edge_r, cam,
                     depth_pull_px=_g._CURVE_DEPTH_PULL_PX)
                 for part in parts:
-                    self._draw(self._point_prog, part.get("line_cap"))
+                    self._draw_part(self._point_prog, part, "line_cap")
                 if use_line_union:
                     self._finish_line_union(scene)
                 else:
                     self._end_impostors()
-            if any(part.get("point") is not None for part in parts):
+            if self.show_points and any(part.get("point") is not None for part in parts):
                 self._begin_impostors()
                 self._set_impostor(
                     self._point_prog, view, proj, point_r, cam,
                     depth_pull_px=_g._POINT_DEPTH_PULL_PX)
                 for part in parts:
-                    self._draw(self._point_prog, part.get("point"))
+                    self._draw_part(self._point_prog, part, "point")
                 self._end_impostors()
 
         if use_msaa:
@@ -1757,7 +1947,18 @@ class Viewer(object):
             gl.glDisable(gl.GL_SCISSOR_TEST)
 
 
-def run_solid(obj, title="Camber", colors=None, checker=None):
+def _assembly_part_names(obj, packed):
+    """Keep per-occurrence visibility available for cached assembly displays."""
+    from .display import DisplayScene
+    names = _g.packed_part_names(packed)
+    if callable(getattr(obj, "add_part", None)):
+        return names
+    if isinstance(obj, DisplayScene) and (len(names) > 1 or any("/" in name for name in names)):
+        return names
+    return []
+
+
+def run_solid(obj, title="Camber", colors=None, checker=None, *, edges=True, points=True, quality="high", fps=False):
     import time
 
     from .view import (
@@ -1784,6 +1985,8 @@ def run_solid(obj, title="Camber", colors=None, checker=None):
     packed = _g.pack_scene(_g._as_scene(obj), colors=colors)
     viewer.set_solid(packed)
     viewer.checker = not bool(colors) if checker is None else bool(checker)
+    viewer.show_edges, viewer.show_points = bool(edges), bool(points)
+    viewer.quality, viewer.show_fps = quality if quality in ("high", "balanced", "fast") else "high", bool(fps)
     viewer.camera.fit(*packed["bounds"])
     from .inspection import Section, _ViewerInspection
     viewer.inspection = _ViewerInspection(viewer, obj)
@@ -1802,8 +2005,8 @@ def run_solid(obj, title="Camber", colors=None, checker=None):
     constraints = _load_constraints(obj)
     is_part = callable(getattr(obj, "sketch_interactive", None))
     operations = _load_operations(obj) if is_part else []
-    is_assembly = callable(getattr(obj, "add_part", None))
-    part_names = _g.packed_part_names(packed) if is_assembly else []
+    part_names = _assembly_part_names(obj, packed)
+    is_assembly = callable(getattr(obj, "add_part", None)) or bool(part_names)
     hidden_parts = set()
     mate_sel = [-1]
     operation_sel = [-1]
@@ -1865,7 +2068,7 @@ def run_solid(obj, title="Camber", colors=None, checker=None):
             return None
         return _g.pick_name(
             visible[0], origin, direction, point_r, curve_r, packeds=visible,
-            clip_plane=viewer.section_plane)
+            clip_plane=viewer.section_plane, hidden=viewer._hidden_parts)
 
     def orbit_pivot_at_mouse():
         io = ui.GetIO()
@@ -1882,9 +2085,10 @@ def run_solid(obj, title="Camber", colors=None, checker=None):
         origin, direction = viewer.camera.ray(
             2.0 * mx / width - 1.0, 1.0 - 2.0 * my / height)
         nearest = None
+        hidden = viewer._hidden_parts
         for scene in viewer.visible_part_packeds():
-            face, distance, _ = scene["triangle_cache"].ray(
-                origin, direction, clip_plane=viewer.section_plane)
+            face, distance = _g.first_visible_triangle(
+                scene, origin, direction, hidden, viewer.section_plane)
             if face < 0:
                 continue
             if distance != float("inf") and (nearest is None or distance < nearest):

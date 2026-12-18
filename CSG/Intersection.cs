@@ -94,19 +94,13 @@ namespace CSG
 
         public static Rat3Hybrid PlaneLineIntersection(in Rat3Hybrid segmentStart, in Rat3Hybrid segmentEnd, in Rat3Hybrid a, in Rat3Hybrid b, in Rat3Hybrid c)
         {
-            // Compute the normal of the plane
+            // Hybrid long/long stays faster than a fused BigRational path on hex_bolt
+            // (wall time is the gate; fused alloc wins were reverted).
             var normal = Rat3Hybrid.Cross(b - a, c - a);
-
             var dir = segmentEnd - segmentStart;
-
-            // Compute the numerator and denominator for t
             var num = Rat3Hybrid.Dot(normal, a - segmentStart);
             var denom = Rat3Hybrid.Dot(normal, dir);
-
-            // Compute t
             var t = num / denom;
-
-            // Compute the intersection point
             return segmentStart + t * dir;
         }
 

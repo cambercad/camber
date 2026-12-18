@@ -1,10 +1,13 @@
 """Decode the native display blob (named patches, curves, anchor points)."""
 
 import base64
+import math
 import struct
 
 
 class DisplayScene(object):
+    """Named display geometry for the viewer, not editable CAD geometry."""
+
     def __init__(self):
         self.patches = []
         self.curves = []
@@ -38,7 +41,7 @@ def _decode_bytes(data):
     if len(data) < 12 or data[0:4] != b"CMBR":
         raise ValueError("not a camber display blob")
     version, n_meshes = struct.unpack_from("<II", data, 4)
-    if version not in (1, 2, 3):
+    if version not in (1, 2, 3, 4, 5):
         raise ValueError("unsupported display blob version {0}".format(version))
     off = 12
     scene = DisplayScene()
@@ -85,27 +88,44 @@ def _read_mesh(data, off, scene, version=1):
     n_names, = struct.unpack_from("<i", data, off)
     off += 4
     names = {}
+    color_names = {}
     surface_types = {}
+    surface_measurements = {}
     for _ in range(n_names):
         gid, = struct.unpack_from("<i", data, off)
         off += 4
         name, off = _read_str(data, off)
         names[gid] = name
+        if version >= 4:
+            color_names[gid], off = _read_str(data, off)
         if version >= 3:
             surface_type, = struct.unpack_from("<i", data, off)
             off += 4
             surface_types[gid] = int(surface_type)
+        if version >= 5:
+            surface_measurements[gid] = struct.unpack_from("<ddd", data, off)
+            off += 24
 
     for gid, faces in faces_by_group.items():
         name = names.get(gid, "group_{0}".format(gid))
         cv, cf, cn, cu = _compact(verts, faces, normals, uvs)
         patch = {"name": name, "vertices": cv, "faces": cf}
+        if version >= 4:
+            patch["color_name"] = color_names.get(gid, name)
         if cn:
             patch["normals"] = cn
         if cu:
             patch["uvs"] = cu
         if version >= 3:
             patch["surface_type"] = surface_types.get(gid, 0)
+        if version >= 5:
+            area, radius, minor_radius = surface_measurements[gid]
+            if math.isfinite(area):
+                patch["area"] = area
+            if math.isfinite(radius) and radius > 0:
+                patch["radius"] = radius
+            if math.isfinite(minor_radius) and minor_radius > 0:
+                patch["minor_radius"] = minor_radius
         scene.patches.append(patch)
 
     n_curves, = struct.unpack_from("<i", data, off)
@@ -116,6 +136,9 @@ def _read_mesh(data, off, scene, version=1):
         if version >= 3:
             edge_type, = struct.unpack_from("<i", data, off)
             off += 4
+        if version >= 5:
+            length, radius = struct.unpack_from("<dd", data, off)
+            off += 16
         closed = data[off] != 0
         off += 1
         n_pts, = struct.unpack_from("<i", data, off)
@@ -128,6 +151,11 @@ def _read_mesh(data, off, scene, version=1):
         curve = {"name": cname, "points": pts, "closed": closed}
         if version >= 3:
             curve["edge_type"] = int(edge_type)
+        if version >= 5:
+            if math.isfinite(length):
+                curve["length"] = length
+            if math.isfinite(radius) and radius > 0:
+                curve["radius"] = radius
         scene.curves.append(curve)
         n_anchors, = struct.unpack_from("<i", data, off)
         off += 4

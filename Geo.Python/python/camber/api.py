@@ -4,6 +4,7 @@ import math
 import json
 import os
 import sys
+import tempfile
 from collections import namedtuple
 from typing import Callable, Iterable, Literal, Sequence
 
@@ -55,6 +56,7 @@ def set_progress_log(enabled: bool) -> None:
 
 
 def progress_log_enabled() -> bool:
+    """Return whether native calls are logged to standard output."""
     return _progress_log
 
 
@@ -1346,7 +1348,7 @@ class Assembly(object):
         return Frame._from_native(native)
 
     def show(self, *, title: str = "Camber") -> None:
-        """Open the 3D viewer on this assembly."""
+        """Show this assembly. Use ``camber.show(assembly, ...)`` for viewer options."""
         from .view import show as _show
         _show(self, title=title)
 
@@ -2198,7 +2200,7 @@ class Part(object):
         return Sketch(native, self)
 
     def show(self, *, title: str = "Camber") -> None:
-        """Open the 3D viewer on all meshes in this part."""
+        """Show all meshes in this part. Use ``camber.show(part, ...)`` for viewer options."""
         from .view import show as _show
         _show(self, title=title)
 
@@ -2368,6 +2370,15 @@ class Sketch(object):
         if n is None:
             return -1
         return int(n)
+
+    @api_group("Exchange")
+    def annotation_json(self, *, em: float = 0.0) -> str:
+        """Return constraint leaders and labels as JSON in sketch coordinates.
+
+        ``em`` is the label size in sketch units. ``0`` sizes it from the sketch.
+        Returns JSON with ``segs`` and ``labels`` in sketch coordinates.
+        """
+        return _require(self._n, "annotation_json")(float(em))
 
     def remove_last_constraint(self) -> Sketch:
         """Undo the last constraint. Returns self."""
@@ -2977,15 +2988,42 @@ class Sketch(object):
         return self
 
     @api_group("Exchange")
-    def save_svg(self, path: str, *, annotations: bool = False) -> None:
-        """Write this sketch as SVG.
+    def save_svg(self, path: str, *, annotations: bool = False, png: bool = False,
+                 long_edge: int = 1024) -> str | None:
+        """Write SVG and optionally return the path to a companion PNG (``png=True``).
 
         Lines, circles, arcs, ellipses and Béziers stay exact. Other curves are
         tessellated. Y is stored page-down so a browser shows the sketch upright;
-        :meth:`Part.load_svg` flips it back. ``annotations=True`` adds constraint
-        glyphs and dimensions on a layer that import ignores.
+        :meth:`Part.load_svg` flips it back. ``annotations=True`` draws every
+        sketch constraint (length, radius, angle, H/V, parallel, perpendicular,
+        equal, tangent, coincident, midpoint, colinear, symmetric, and the other
+        point-on-curve marks) on a layer that import ignores.
+
+        ``png=True`` also rasterizes that SVG to a PNG with the same base name
+        and returns the PNG path. ``long_edge`` is the PNG's longer side in
+        pixels (default 1024).
         """
+        if png:
+            written = _require(self._part._n, "save_svg_png")(
+                self._n, path, 1 if annotations else 0, int(long_edge))
+            return str(written)
         _require(self._part._n, "save_svg")(self._n, path, 1 if annotations else 0)
+        return None
+
+    @api_group("Exchange")
+    def save_png(self, *, path: str | None = None, long_edge: int = 1024) -> str:
+        """Write a PNG without constraint glyphs and return its absolute path.
+
+        Omit ``path`` to write a temporary file. ``long_edge`` is the longer
+        side in pixels (default 1024, range 16..4096); the other side follows
+        the sketch bounds. Profile curves are blue, construction geometry is
+        dashed gray, and short axes mark the origin.
+        """
+        if path is None or str(path).strip() == "":
+            handle, path = tempfile.mkstemp(prefix="camber-sketch-", suffix=".png")
+            os.close(handle)
+        written = _require(self._part._n, "save_png")(self._n, path, int(long_edge))
+        return str(written or path)
 
     def append_line_horizontal(self, end_x: float) -> Sketch:
         """Plotter: horizontal line to sketch X = ``end_x``. Returns self."""
@@ -3486,7 +3524,7 @@ class _MeshBody(object):
         _require(self._part._n, "save_usda")(self._n, path)
 
     def show(self, *, title: str = "Camber") -> None:
-        """Open the 3D viewer on this solid."""
+        """Show this solid or surface. Use ``camber.show(body, ...)`` for viewer options."""
         from .view import show as _show
         _show(self, title=title)
 
@@ -3591,7 +3629,7 @@ class Solid(_MeshBody):
 
     @api_group("Inspect")
     def raycast(self, origin: Point3Like, direction: Point3Like) -> object | None:
-        """Return the nearest mesh hit from origin along direction, or None."""
+        """Return the nearest ``RayHit`` along ``direction`` from ``origin``, or ``None``."""
         return self._part._raycast(self, origin, direction)
 
     @api_group("Inspect")
@@ -3605,7 +3643,7 @@ class Solid(_MeshBody):
         return self._part.union(self, other, name=self.name)
 
     def located(self, location: Point3Like) -> Solid:
-        """Return this solid translated to a world-space location."""
+        """Return a copy offset by ``location`` in world coordinates."""
         target = _xyz(location)
         copies = self.pattern_linear(2, target)
         return copies[1]

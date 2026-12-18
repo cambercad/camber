@@ -23,43 +23,7 @@ builders. They return `assembly`, `solids` and `colors`; new building components
 also expose their owning `part`. Repeated full roof tiles share solid definitions.
 No new pip dependencies are required.
 
-## Complete house study
-
-`gallery_house.py` combines the builders in a 12 × 10 m family-house design:
-double-height living, a reading gallery, three bedrooms, study/guest room,
-utility/laundry, entrance storage, guest WC/shower and an upstairs bathroom.
-The 35° gable roof includes a cross-gable, two generous dormers and three rooflights.
-Windows, doors, stairs, gutters and downpipes use the detailed component builders.
-Room dimensions and circulation are intentional; this is a design study rather
-than construction documentation. Roof finishes are represented as continuous
-panels here, rather than thousands of individual tiles. Kitchen masses indicate
-working space; appliances, sanitary fixtures, services and structural design are
-not included.
-
-```powershell
-.venv/Scripts/python.exe Geo.Python/python/examples/architecture/gallery_house.py
-.venv/Scripts/python.exe Geo.Python/python/examples/architecture/gallery_house.py --render house.png --plans house-plans.svg
-.venv/Scripts/python.exe Geo.Python/python/examples/architecture/parametric_house.py
-```
-
-The render command writes exterior views, horizontal sections of both levels and
-a longitudinal section through the stair. `HouseModel.daylight_schedule()` links
-each room to its actual window definitions, indicative room rectangle area and visible glazing area
-(m²). These are geometric coordination quantities, not a daylight simulation or
-compliance calculation. The separate SVG labels room uses, indicative areas and
-visible glazing areas. Privacy windows serve the guest WC and family bathroom;
-the entrance has side glazing and the landing has its own rooflight. Upstairs
-partitions extend to the pitched roof underside. The straight stair uses 18
-risers over 3200 mm with 270 mm goings.
-Rooflights are fixed glazed units; operable roof-window hinges, flashing kits
-and roof-access hardware remain to be developed. Vertical opening windows
-already include handles, hinges, seals and glazing beads.
-
-The GUI document exposes
-the house as a registered component with cutaway, terrace and rainwater options;
-individual rooms are currently edited in the source layout, not as GUI parameters.
-Use the modeler's section tool for interactive inspection. The native viewer uses
-the component colors; the modeler keeps its normal workpiece display scheme.
+## Combining components
 
 ```python
 from dataclasses import asdict

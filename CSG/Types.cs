@@ -1,7 +1,138 @@
 using GeoCore;
 using System;
+using System.Collections.Concurrent;
 using System.Threading;
 using Triangulation;
+
+/// <summary>
+/// Thread-safe reuse of CSG temporary dictionaries/lists. Values are cleared on return;
+/// never store pooled containers in long-lived geometry.
+/// </summary>
+file static class CsgScratch
+{
+    private static readonly ConcurrentBag<Dictionary<long, List<Rat3Hybrid>>> CutDicts = new();
+    private static readonly ConcurrentBag<List<Rat3Hybrid>> PointLists = new();
+    private static readonly ConcurrentBag<List<BigRationalHybrid>> RationalLists = new();
+    private static readonly ConcurrentBag<List<CSG.PointPair>> PointPairLists = new();
+
+    [ThreadStatic] private static TriangulateScratch t_triangulate;
+
+    public static Dictionary<long, List<Rat3Hybrid>> RentCutDict()
+    {
+        if (!CutDicts.TryTake(out var dict))
+            dict = new Dictionary<long, List<Rat3Hybrid>>(EdgeKeyComparer.Instance);
+        else
+            dict.Clear();
+        return dict;
+    }
+
+    public static void ReturnCutDict(Dictionary<long, List<Rat3Hybrid>> dict)
+    {
+        if (ReferenceEquals(dict, null)) return;
+        foreach (var list in dict.Values)
+        {
+            list.Clear();
+            PointLists.Add(list);
+        }
+        dict.Clear();
+        CutDicts.Add(dict);
+    }
+
+    public static List<Rat3Hybrid> RentPointList()
+    {
+        if (PointLists.TryTake(out var list))
+        {
+            list.Clear();
+            return list;
+        }
+        return new List<Rat3Hybrid>();
+    }
+
+    public static void ReturnPointList(List<Rat3Hybrid> list)
+    {
+        list.Clear();
+        PointLists.Add(list);
+    }
+
+    public static List<BigRationalHybrid> RentRationalList()
+    {
+        if (RationalLists.TryTake(out var list))
+        {
+            list.Clear();
+            return list;
+        }
+        return new List<BigRationalHybrid>();
+    }
+
+    public static void ReturnRationalList(List<BigRationalHybrid> list)
+    {
+        list.Clear();
+        RationalLists.Add(list);
+    }
+
+    public static List<CSG.PointPair> RentPointPairList()
+    {
+        if (PointPairLists.TryTake(out var list))
+        {
+            list.Clear();
+            return list;
+        }
+        return new List<CSG.PointPair>();
+    }
+
+    public static void ReturnPointPairList(List<CSG.PointPair> list)
+    {
+        if (ReferenceEquals(list, null)) return;
+        list.Clear();
+        PointPairLists.Add(list);
+    }
+
+    /// <summary>origin + direction * t with one BigRationalClass per result coordinate.</summary>
+    public static Rat3Hybrid PointOnRay(in Rat3Hybrid origin, in Rat3Hybrid direction, in BigRationalHybrid t)
+    {
+        BigRational tx = t.ToBigRational();
+        return new Rat3Hybrid(
+            new BigRationalHybrid(origin.X.ToBigRational() + direction.X.ToBigRational() * tx),
+            new BigRationalHybrid(origin.Y.ToBigRational() + direction.Y.ToBigRational() * tx),
+            new BigRationalHybrid(origin.Z.ToBigRational() + direction.Z.ToBigRational() * tx));
+    }
+
+    /// <summary>(wA * b + wB * a) / (wA + wB) — plane-clip point, fused.</summary>
+    public static Rat3Hybrid WeightedAverage(in Rat3Hybrid a, in BigRationalHybrid wB, in Rat3Hybrid b, in BigRationalHybrid wA)
+    {
+        BigRational wa = wA.ToBigRational(), wb = wB.ToBigRational();
+        BigRational den = wa + wb;
+        return new Rat3Hybrid(
+            new BigRationalHybrid((wa * b.X.ToBigRational() + wb * a.X.ToBigRational()) / den),
+            new BigRationalHybrid((wa * b.Y.ToBigRational() + wb * a.Y.ToBigRational()) / den),
+            new BigRationalHybrid((wa * b.Z.ToBigRational() + wb * a.Z.ToBigRational()) / den));
+    }
+
+    public static TriangulateScratch RentTriangulate()
+    {
+        var scratch = t_triangulate ??= new TriangulateScratch();
+        scratch.Reset();
+        return scratch;
+    }
+
+    public sealed class TriangulateScratch
+    {
+        public readonly List<Rat2Hybrid> Points = new();
+        public readonly List<Int2> Constraints = new();
+        public readonly List<int> Expansion = new();
+        public readonly Dictionary<int, int> Compaction = new();
+        public readonly List<int> Border = new();
+
+        public void Reset()
+        {
+            Points.Clear();
+            Constraints.Clear();
+            Expansion.Clear();
+            Compaction.Clear();
+            Border.Clear();
+        }
+    }
+}
 
 namespace CSG
 {
@@ -313,7 +444,7 @@ namespace CSG
             distA.Simplify();
             distB.Simplify();
 
-            var intersectionPoint = (distA * B + distB * A) / (distA + distB);
+            var intersectionPoint = CsgScratch.WeightedAverage(in A, in distB, in B, in distA);
             // A clipped endpoint is reused by subsequent planes. Reduce its
             // exact representation here to prevent multiplicative growth.
             intersectionPoint.Simplify();
@@ -440,9 +571,16 @@ namespace CSG
 
         private void CollectTrimSegmentCuts(NewPointCreator points, Dictionary<long, List<Rat3Hybrid>> sharedCuts)
         {
-            var local = new Dictionary<long, List<Rat3Hybrid>>(EdgeKeyComparer.Instance);
-            AppendTrimSegmentCuts(points, local, false);
-            MergeTrimCuts(sharedCuts, local);
+            var local = CsgScratch.RentCutDict();
+            try
+            {
+                AppendTrimSegmentCuts(points, local, false);
+                MergeTrimCuts(sharedCuts, local);
+            }
+            finally
+            {
+                CsgScratch.ReturnCutDict(local);
+            }
         }
 
         internal void AppendTrimSegmentCuts(NewPointCreator points, Dictionary<long, List<Rat3Hybrid>> destination, bool indicesReady)
@@ -474,7 +612,12 @@ namespace CSG
             var zero = new BigRationalHybrid(0);
             var one = new BigRationalHybrid(1);
             for (int i = 0; i < count; i++)
-                cuts[i] = new List<BigRationalHybrid> { zero, one };
+            {
+                var cutList = CsgScratch.RentRationalList();
+                cutList.Add(zero);
+                cutList.Add(one);
+                cuts[i] = cutList;
+            }
 
             BigRationalHybrid Cross(Rat3Hybrid u, Rat3Hybrid v) => u[x] * v[y] - u[y] * v[x];
             // u = numerator/denominator lies in [0,1] exactly when the two
@@ -527,16 +670,24 @@ namespace CSG
                 }
             }
 
-            for (int i = 0; i < segments.Count; i++)
+            try
             {
-                var segment = segments[i];
-                int start = indicesReady ? segment.IndexA : points.GetIndex(segment.A, out _);
-                int end = indicesReady ? segment.IndexB : points.GetIndex(segment.B, out _);
-                long key = Algorithms.Key(start,end);
-                if (!destination.TryGetValue(key,out var list))
-                    destination.Add(key,list=new List<Rat3Hybrid>());
-                foreach (var parameter in cuts[i])
-                    list.Add(segment.A+bounds[i].direction*parameter);
+                for (int i = 0; i < segments.Count; i++)
+                {
+                    var segment = segments[i];
+                    int start = indicesReady ? segment.IndexA : points.GetIndex(segment.A, out _);
+                    int end = indicesReady ? segment.IndexB : points.GetIndex(segment.B, out _);
+                    long key = Algorithms.Key(start, end);
+                    if (!destination.TryGetValue(key, out var list))
+                        destination.Add(key, list = CsgScratch.RentPointList());
+                    foreach (var parameter in cuts[i])
+                        list.Add(CsgScratch.PointOnRay(in segment.A, in bounds[i].direction, in parameter));
+                }
+            }
+            finally
+            {
+                for (int i = 0; i < count; i++)
+                    CsgScratch.ReturnRationalList(cuts[i]);
             }
         }
 
@@ -546,7 +697,7 @@ namespace CSG
             foreach (var entry in local)
             {
                 if (!sharedCuts.TryGetValue(entry.Key, out var list))
-                    sharedCuts.Add(entry.Key, list = new List<Rat3Hybrid>());
+                    sharedCuts.Add(entry.Key, list = CsgScratch.RentPointList());
                 list.AddRange(entry.Value);
             }
         }
@@ -572,12 +723,16 @@ namespace CSG
             ParallelEx.ForLoadBalanced(0, triangleList.Count, triangleIndex =>
             {
                 if (!cutsReady[triangleIndex]) return;
-                var local = new Dictionary<long, List<Rat3Hybrid>>(EdgeKeyComparer.Instance);
+                var local = CsgScratch.RentCutDict();
                 triangleList[triangleIndex].AppendTrimSegmentCuts(points, local, true);
                 localCuts[triangleIndex] = local;
             });
             for (int triangleIndex = 0; triangleIndex < triangleList.Count; triangleIndex++)
+            {
                 MergeTrimCuts(sharedCuts, localCuts[triangleIndex]);
+                CsgScratch.ReturnCutDict(localCuts[triangleIndex]);
+                localCuts[triangleIndex] = null;
+            }
             // Parameter splitting stays on this thread. A second parallel pass
             // over the same triangles increased chamfer time, and point insertion
             // has to stay ordered so NewPointCreator ids do not depend on scheduling.
@@ -594,6 +749,9 @@ namespace CSG
                 if (!cutsReady[triangleIndex])
                     SplitTriangle(triangleList[triangleIndex], sharedCuts, false, points);
             }
+            foreach (var list in sharedCuts.Values)
+                CsgScratch.ReturnPointList(list);
+            sharedCuts.Clear();
         }
 
         private static void SplitTriangle(ResolverTriangle triangle, Dictionary<long, List<Rat3Hybrid>> sharedCuts,
@@ -604,14 +762,21 @@ namespace CSG
             var replacement = SplitInsertedSegments(triangle, sharedCuts, indicesReady, points);
             triangle.insertedSegments = null;
             triangle.segmentKeys = null;
-            foreach (var segment in replacement)
-                triangle.AddSegment(segment);
+            try
+            {
+                foreach (var segment in replacement)
+                    triangle.AddSegment(segment);
+            }
+            finally
+            {
+                CsgScratch.ReturnPointPairList(replacement);
+            }
         }
 
         private static List<PointPair> SplitInsertedSegments(ResolverTriangle triangle,
             Dictionary<long, List<Rat3Hybrid>> sharedCuts, bool indicesReady, NewPointCreator points = null)
         {
-            var built = new List<PointPair>();
+            var built = CsgScratch.RentPointPairList();
             foreach (var segment in triangle.insertedSegments)
             {
                 var direction = segment.B - segment.A;
@@ -624,16 +789,27 @@ namespace CSG
                     continue;
                 }
                 int axis = direction.X.Sign() != 0 ? 0 : direction.Y.Sign() != 0 ? 1 : 2;
-                var parameters = new List<BigRationalHybrid>(locations.Count);
-                var segmentStart = segment.A[axis];
-                var directionAxis = direction[axis];
-                for (int k = 0; k < locations.Count; k++)
-                    parameters.Add((locations[k][axis] - segmentStart) / directionAxis);
-                parameters.Sort((left, right) => left.CompareTo(right));
-                for (int i = 1; i < parameters.Count; ++i)
+                var parameters = CsgScratch.RentRationalList();
+                try
                 {
-                    if (parameters[i] == parameters[i - 1]) continue;
-                    built.Add(new PointPair(segment.A + direction * parameters[i - 1], segment.A + direction * parameters[i]));
+                    var segmentStart = segment.A[axis];
+                    var directionAxis = direction[axis];
+                    for (int k = 0; k < locations.Count; k++)
+                        parameters.Add((locations[k][axis] - segmentStart) / directionAxis);
+                    parameters.Sort((left, right) => left.CompareTo(right));
+                    for (int i = 1; i < parameters.Count; ++i)
+                    {
+                        var tPrev = parameters[i - 1];
+                        var tCurr = parameters[i];
+                        if (tCurr == tPrev) continue;
+                        built.Add(new PointPair(
+                            CsgScratch.PointOnRay(in segment.A, in direction, in tPrev),
+                            CsgScratch.PointOnRay(in segment.A, in direction, in tCurr)));
+                    }
+                }
+                finally
+                {
+                    CsgScratch.ReturnRationalList(parameters);
                 }
             }
             return built;
@@ -702,18 +878,19 @@ namespace CSG
                 return new List<Tri> { new Tri(A, B, C) };
             }
 
-            List<Rat2Hybrid> bigRationalPoints = new List<Rat2Hybrid>
-            {
-                projA,
-                projB,
-                projC
-            };
+            var scratch = CsgScratch.RentTriangulate();
+            var bigRationalPoints = scratch.Points;
+            bigRationalPoints.Add(projA);
+            bigRationalPoints.Add(projB);
+            bigRationalPoints.Add(projC);
 
-            List<Int2> constraints = new List<Int2>(insertedSegments.Count);
+            var constraints = scratch.Constraints;
+            var expansionMap = scratch.Expansion;
+            expansionMap.Add(A);
+            expansionMap.Add(B);
+            expansionMap.Add(C);
 
-            List<int> expansionMap = new List<int>() { A, B, C };
-
-            Dictionary<int, int> compactionMap = new Dictionary<int, int>();
+            var compactionMap = scratch.Compaction;
             compactionMap.Add(A, 0);
             compactionMap.Add(B, 1);
             compactionMap.Add(C, 2);
@@ -721,7 +898,6 @@ namespace CSG
             for (int i = 0; i < insertedSegments.Count; ++i)
             {
                 var seg = insertedSegments[i];
-                //seg.UpdateIndices(newPointCreator);
                 if (!compactionMap.ContainsKey(seg.IndexA))
                 {
                     compactionMap.Add(seg.IndexA, bigRationalPoints.Count);
@@ -742,7 +918,10 @@ namespace CSG
             if (compactionMap.Count != expansionMap.Count)
                 throw new InvalidOperationException("CSG triangle triangulation: constraint point compaction map size mismatch.");
 
-            List<int> borderPolygon = new List<int>() { 0, 1, 2 };
+            var borderPolygon = scratch.Border;
+            borderPolygon.Add(0);
+            borderPolygon.Add(1);
+            borderPolygon.Add(2);
 
 #if DEBUG
             CSGDebug.AnalyzeConstraints(bigRationalPoints, constraints);
@@ -755,17 +934,10 @@ namespace CSG
             }
 #endif
 
-            //List<Tri> triangles = TriangulateConstrained<Rat2HybridArithmetic, Rat2Hybrid, BigRationalHybrid>.Triangulate(bigRationalPoints, borderPolygon, constraints);
             // Constrained triangulation is enough for CSG; Delaunay flips are quality-only and
             // run exact InCircle on fat rationals.
             List<Tri> triangles = Triangulator.TriangulatePolygon(bigRationalPoints, borderPolygon, constraints, null, false);
 
-            // Find all end points of constraints that lie exactly on the border polygon and insert these points
-            // If start and end point of one constraint are collinear with the border polygon edge, then the constraint can be deleted
-            // All the constraint segments that remain should be connected to strips using the HashSegmentConnector
-            // All strips should either be a closed loop or run from polygon border to polygon border
-            // The strips divide the polygon into multiple regions - each region can be triangulated using standard earclipping, see EarClippingWithHoles
-            // Loops can be nested and they lie inside a region - they need speical attention
             for (int i = 0; i < triangles.Count; ++i)
             {
                 var tri = triangles[i];
@@ -774,6 +946,7 @@ namespace CSG
                 tri.C = expansionMap[tri.C];
                 triangles[i] = tri;
             }
+            // Scratch is thread-local; Reset runs on the next Rent.
             return triangles;
         }
 
@@ -1050,13 +1223,11 @@ namespace CSG
             B = b;
             C = c;
 
-
             var normal = Rat3Hybrid.Cross(b - a, c - a);
             triPlane = new Rat3HybridPlane(normal, a);
             ab = new Rat3HybridPlane(Rat3Hybrid.Cross(normal, b - a), a);
             bc = new Rat3HybridPlane(Rat3Hybrid.Cross(normal, c - b), b);
             ca = new Rat3HybridPlane(Rat3Hybrid.Cross(normal, a - c), c);
-
 
             var center = (a + b + c) / new BigRationalHybrid(3);
             var signAB = ab.SignedDistancePointPlaneSign(center);

@@ -424,12 +424,43 @@ Writes a triangulated USD ASCII (.usda) mesh with per-vertex normals, UVs, and G
         }
 
         [APIDescription(@"SaveSvgFile(sketch: PlotterSketcher, filePath: str, includeAnnotations: bool = False)
-Writes a sketch as SVG. Lines, circles, circular arcs, ellipses and Béziers stay analytic; other curves are tessellated. Y is negated so the drawing is upright in a browser. includeAnnotations adds constraint glyphs and dimensions in a layer that GetSketcherFromSvg ignores. Load with flipY=True.")]
+Writes a sketch as SVG. Lines, circles, circular arcs, ellipses and Béziers stay analytic; other curves are tessellated. Y is negated so the drawing is upright in a browser. includeAnnotations adds every sketch constraint (length, horizontal and vertical distance, radius, angle, H/V, parallel, perpendicular, equal, tangent, coincident, midpoint, colinear, symmetric, and the other point-on-curve marks) in a layer that GetSketcherFromSvg ignores. Load with flipY=True.")]
         public void SaveSvgFile(PlotterSketcher sketch, string filePath, bool includeAnnotations = false)
         {
             filePath = ResolvePath(filePath);
             EnsureParentDirectory(filePath);
             SvgSketchWriter.Write(filePath, sketch, includeAnnotations, _maxDeviation > 0 ? _maxDeviation : 0.01);
+        }
+
+        [APIDescription(@"SketchAnnotationJson(sketch: PlotterSketcher, em: float = 0) -> str
+Constraint leaders and labels as JSON, in sketch coordinates. The same picture SaveSvgFile draws. em is the label size in sketch units; 0 sizes it from the sketch bounds. Segments have a, b, kind, dim, span. Labels have at, text, kind, dim. span marks a dimension line.")]
+        public string SketchAnnotationJson(PlotterSketcher sketch, double em = 0)
+        {
+            if (sketch == null)
+                throw new ArgumentNullException(nameof(sketch));
+            return SvgSketchWriter.BuildPicture(sketch, em).ToJson();
+        }
+
+        [APIDescription(@"SaveSvgPngFile(sketch: PlotterSketcher, filePath: str, includeAnnotations: bool = False, longEdge: int = 1024) -> str
+Writes the sketch SVG to filePath, then rasterizes that SVG to a PNG beside it (same name, .png) and returns the PNG path. longEdge is the longer side in pixels (16..4096). includeAnnotations draws every sketch constraint into both files. No extra packages; the PNG uses the same stroke stamper as SavePngFile.")]
+        public string SaveSvgPngFile(PlotterSketcher sketch, string filePath, bool includeAnnotations = false, int longEdge = SketchPngWriter.DefaultLongEdge)
+        {
+            filePath = ResolvePath(filePath);
+            EnsureParentDirectory(filePath);
+            SvgSketchWriter.Write(filePath, sketch, includeAnnotations, _maxDeviation > 0 ? _maxDeviation : 0.01);
+            string pngPath = Path.ChangeExtension(filePath, ".png");
+            SvgPngRasterizer.Write(filePath, pngPath, longEdge);
+            return pngPath;
+        }
+
+        [APIDescription(@"SavePngFile(sketch: PlotterSketcher, filePath: str, longEdge: int = 1024) -> str
+Rasterizes one sketch to a PNG and returns the absolute path. longEdge is the longer side in pixels (16..4096, default 1024); the other side follows the sketch bounds. Profile curves are blue, construction geometry is dashed gray, and short red/green axes mark the origin. Same curve tessellation as the sketch view. Constraint glyphs and dimensions are not drawn.")]
+        public string SavePngFile(PlotterSketcher sketch, string filePath, int longEdge = SketchPngWriter.DefaultLongEdge)
+        {
+            filePath = ResolvePath(filePath);
+            EnsureParentDirectory(filePath);
+            SketchPngWriter.Write(filePath, sketch, longEdge, _maxDeviation > 0 ? _maxDeviation : 0.01);
+            return filePath;
         }
 
         [APIDescription(@"LoadWavefrontObjFile(filePath: str, groupBorderAngleThresholdDegree: float = -1, name: str = None, scale: float = 1) -> AnchorMesh

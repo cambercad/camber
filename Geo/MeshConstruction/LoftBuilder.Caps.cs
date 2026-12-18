@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using GeoCore;
+using GeoMeta;
 
 namespace Geo
 {
@@ -43,6 +44,38 @@ namespace Geo
                 a += p.X * q.Y - p.Y * q.X;
             }
             return a;
+        }
+
+        /// <summary>
+        /// Both end caps of a closed loft (planar or point closure), their group
+        /// names, and the global outward orientation. Shared by the grid and the
+        /// adaptive side paths.
+        /// </summary>
+        private static void EmitLoftEndCaps(
+            MeshOutput output, string loftName,
+            IReadOnlyList<CoordinateSystem> systems, IReadOnlyList<List<Vec2D>> polys,
+            Vec2D[] startSketch, Rat3Hybrid[] startRim, Vec2D[] endSketch, Rat3Hybrid[] endRim,
+            List<double> uColumns, LoftCapTriangulationMode capMode, int startCapGroup,
+            CoordinateConverter converter, List<Vec3D> vertices, List<Vec3D> normals,
+            List<Vec2D> uv, List<Rat3Hybrid> precisePositions, List<Tri> triangles, List<int> triangleGroups,
+            Dictionary<int, string> triangleGroupToName)
+        {
+            int endCapGroup = startCapGroup + 1;
+            Vec3D nStart = -systems[0].Z.Normalized() * (Polygon.IsPolygonCCW(polys[0]) ? 1 : -1);
+            Vec3D nEnd = systems[^1].Z.Normalized() * (Polygon.IsPolygonCCW(polys[^1]) ? 1 : -1);
+            if (output.StartPointCap != null)
+                EmitPointCap(output.StartPointCap, uColumns, startRim, startCapGroup, converter,
+                    vertices, normals, uv, precisePositions, triangles, triangleGroups);
+            else EmitPlanarCapFromSketch2D(startSketch, startRim, nStart, flipWinding: false, startCapGroup,
+                capMode, converter, vertices, normals, uv, precisePositions, triangles, triangleGroups);
+            if (output.EndPointCap != null)
+                EmitPointCap(output.EndPointCap, uColumns, endRim, endCapGroup, converter,
+                    vertices, normals, uv, precisePositions, triangles, triangleGroups);
+            else EmitPlanarCapFromSketch2D(endSketch, endRim, nEnd, flipWinding: true, endCapGroup,
+                capMode, converter, vertices, normals, uv, precisePositions, triangles, triangleGroups);
+            triangleGroupToName[startCapGroup] = EntityNaming.LoftStartCap(loftName);
+            triangleGroupToName[endCapGroup] = EntityNaming.LoftEndCap(loftName);
+            EnsurePositiveVolume(vertices, triangles, normals);
         }
 
         internal static void EmitPlanarCapFromSketch2D(

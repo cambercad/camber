@@ -1,4 +1,7 @@
-# GUI modeling mode
+# GUI modeling design notes
+
+This is the original implementation plan, not a feature list for the current
+release. See the [Python guide](../Geo.Python/README.md) for what works today.
 
 ## Goal and boundary
 
@@ -8,7 +11,8 @@ The Python file is the only editable model definition. Kernel geometry and `Part
 
 ## Document format
 
-Modeling-mode files define `build_model()` and return the Part plus the final displayed solid. Generated features have stable IDs and explicit result names:
+One supported document format defines `build_model()` and returns the Part and
+the displayed result. Generated features have stable IDs and explicit names:
 
 ```python
 from camber import Part

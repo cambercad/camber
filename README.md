@@ -1,16 +1,17 @@
 # camber
 
-**Alpha.** AI-ready CAD for people and agents: the same Python API, a small dependency footprint, and an optional OpenGL viewer.
+AI-ready CAD for people and agents: the same Python API, a small dependency footprint, and an optional OpenGL viewer.
 
-![Photo-referenced PTO shaft assembly modeled in Camber](assets/pto-shaft-hero.png)
+![PTO shaft assembly modeled in Camber](assets/pto-shaft-hero.png)
 
-The [PTO shaft example](Geo.Python/python/examples/pto_shaft/README.md) builds the detailed assembly from Python parts and mates.
+The [PTO shaft example](Geo.Python/python/examples/pto_shaft/README.md) builds the assembly from Python parts and mates.
 
-Parts are **triangle meshes** (ideally watertight). Exact-rational CSG, constrained sketches, and optional NURBS all work on that mesh. Curves and surfaces are recovered when you need them for export; they do not own the model. You can also load and edit STL/OBJ from elsewhere.
+Parts are **triangle meshes**, ideally watertight for solid operations. Camber uses constrained sketches and analytic curves or NURBS surfaces to construct geometry; exact-rational CSG operates on the resulting meshes. You can also import and edit STL and OBJ meshes.
 
-This is **not** a fork of CadQuery, build123d, FreeCAD, or OpenSCAD. Those use OpenCascade B-rep (or OpenSCAD’s language / a full GUI). Camber is a separate mesh kernel; `camber.cqcompat` is only a familiarity shim, not OCCT.
+Camber is an independent mesh kernel. `camber.cqcompat` offers a CadQuery-style API; it does not use OpenCascade.
 
-Status: APIs and file formats will change. Expect breakage. Much of the code is AI-assisted; the goal is useful geometry, not AI slop — but plenty of bugs remain. It is already good enough for real scripts.
+Status: Camber is alpha software. APIs and file formats may change, and some
+modeling operations are still incomplete.
 
 ## API design
 
@@ -30,15 +31,17 @@ the model or treat a failed calculation as a successful check.
 
 ## Install
 
-PyPI package name is **`cambercad`**. The Python import stays **`camber`**.
+Install **`cambercad`** from PyPI and import it as **`camber`**.
 
-Wheels are **per OS** (Windows amd64, Linux x86_64), not per Python version. CPython **3.10+** (including 3.13) can install the same file. There is no macOS wheel yet.
+Wheels support CPython **3.10+** on Windows x86-64 and Linux x86-64. The Linux wheel's platform tag indicates its minimum glibc version. There is no macOS wheel.
 
 ```text
 pip install cambercad
 ```
 
-Optional OpenGL viewer (pyglet + numpy):
+The kernel requires `cffi`, which pip installs automatically. For the OpenGL
+viewer, interactive sketching, or image rendering, install the `view` extra
+(`pyglet>=3.0.dev11,<4` and `numpy`). These features need a working OpenGL context.
 
 ```text
 pip install "cambercad[view]"
@@ -48,12 +51,8 @@ pip install "cambercad[view]"
 import camber
 ```
 
-The **experimental, incomplete** full GUI modeling mode can be started with
-`python -c "import camber; camber.modeling.open('my_part.py')"` after installing
-the current development wheel and viewer dependencies. See the
-[Python guide](Geo.Python/README.md) for its current scope and workflow.
-
-`cffi` is a normal dependency of the native module. pip may print `cffi` under `cambercad`; that is expected.
+See the [Python guide](Geo.Python/README.md)
+for examples, viewer controls, and the experimental modeling workspace.
 
 ## Tests
 
@@ -67,7 +66,11 @@ From the repo root, after a local wheel is installed in `.venv` (or `Geo.Python/
 ./run-tests.sh
 ```
 
-That runs `dotnet test camber.sln` and Python `unittest` under `Geo.Python/python/tests`. Native Python tests skip if the wheel is missing. C# only: `dotnet test GeoTests/GeoTests.csproj -c Release`. More detail: [Geo.Python/README.md](Geo.Python/README.md), [GeoTests/README.md](GeoTests/README.md).
+The scripts run the C# solution tests and Python `unittest` against the
+checkout's Python code and the wheel's native library. Install the `view`
+extra for viewer tests; OpenGL integration tests also require `CAMBER_TEST_GL=1`.
+For C# only: `dotnet test GeoTests/GeoTests.csproj -c Release`.
+See the [C# test guide](GeoTests/README.md) for details.
 
 ## What you get
 
@@ -77,102 +80,89 @@ That runs `dotnet test camber.sln` and Python `unittest` under `Geo.Python/pytho
 - Export: STL, OBJ, STEP, IGES, USDA
 - Optional viewer: pyglet
 
-## Python dependencies
-
-| Use case | Packages |
-|----------|----------|
-| Import `camber`, model, export | **`cffi`** only (ships with the wheel’s native module) |
-| `.show()` / interactive sketch | **`pyglet`**, **`numpy`** |
-
-Install the viewer stack with the `view` extra:
-
-```text
-pip install "cambercad[view]"
-```
-
-Note: the current DotWrap-generated native module imports **numpy** on Linux even for headless use. Prefer `cambercad[view]` or `pip install numpy` until that import is optional.
-
 ## Wheels output (`dist/`)
 
-Both Windows and Linux publish scripts write **only** `cambercad-*.whl` into the **repo-root** folder:
+The Windows and Linux build scripts put Camber wheels in the repository root's `dist/` folder:
 
 ```text
 camber/
   dist/
-    cambercad-0.1.8-py3-none-win_amd64.whl
-    cambercad-0.1.8-py3-none-manylinux_2_38_x86_64.whl
+    cambercad-<version>-py3-none-win_amd64.whl
+    cambercad-<version>-py3-none-manylinux_<glibc>_x86_64.whl
 ```
 
-That layout matches PyPI (`twine upload dist/cambercad-0.1.8-*.whl`). Dependency wheels (`cffi`, …) are staged temporarily and not kept in `dist/`. Scripts retag DotWrap’s `py3-none-any` name to a platform tag so Win/Linux wheels can sit side by side. The Linux build uses auditwheel to validate native dependencies and determine the minimum glibc version; the Ubuntu 24.04 build requires glibc 2.38. Build on an older compatible toolchain to support older glibc releases.
+Dependency wheels are not copied to `dist/`. The build scripts use platform
+tags for the native libraries; auditwheel checks and tags the Linux wheel.
+The glibc requirement for a new build depends on its toolchain.
 
 ## Build the wheel (Windows)
 
-Needs: Python 3.10+, .NET SDK (this tree targets `net10.0`), and VS **Desktop development with C++** (for Native AOT publish).
+Needs: Python 3.10+, a current servicing release of the .NET 10 SDK, and VS
+**Desktop development with C++** (for Native AOT publish).
+
+From the repository root:
 
 ```powershell
-cd <this-repo>\Geo.Python
+cd Geo.Python
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
 .\publish-wheel.ps1
-# → writes <this-repo>\dist\cambercad-*.whl
-```
-
-Install + smoke (repo root):
-
-```powershell
-uv pip install --python .\.venv\Scripts\python.exe (Get-ChildItem ..\dist\cambercad*.whl | Select-Object -Last 1).FullName
-# or with viewer:
-# uv pip install --python .\.venv\Scripts\python.exe "$((Get-ChildItem ..\dist\cambercad*.whl | Select-Object -Last 1).FullName)[view]"
+python -m pip install "..\dist\<wheel-filename>"
 python python\smoke.py
 ```
+
+For viewer support, append `[view]` to the wheel filename inside the quotes.
 
 ## Build the wheel (Linux / WSL Ubuntu 24.04)
 
 Native AOT must be compiled **on Linux** (WSL is fine). Cross-compiling a Linux wheel from Windows is not supported here.
 
-Your distro needs the .NET SDK, a C/C++ toolchain (`clang` or `gcc`), and Python headers. First time:
+The script needs a .NET 10 SDK, a C/C++ toolchain, and Python 3.10+ with headers
+and venv support. On Ubuntu, `--bootstrap` installs system dependencies and
+installs the .NET SDK if not already present. On WSL, first install `rsync`
+if building from a Windows drive; the script copies the checkout to the Linux
+filesystem for Native AOT.
 
 ```bash
-cd <this-repo>/Geo.Python
-bash publish-wheel.sh --bootstrap   # first time: apt + .NET 10 into ~/.dotnet
-# later: bash publish-wheel.sh
-# → writes <this-repo>/dist/cambercad-*-manylinux_*.whl
-#
-# If the repo lives on /mnt/c (Windows drive), the script copies sources to
-# ~/camber-linux-build automatically (NTFS breaks Native AOT timestamps).
-```
-
-Later builds:
-
-```bash
-bash publish-wheel.sh
-```
-
-Then at the repo root:
-
-```bash
-uv venv .venv
-uv pip install --python .venv/bin/python "dist/cambercad-"*".whl[view]"
+cd Geo.Python                     # from the repository root
+bash publish-wheel.sh --bootstrap # omit --bootstrap on subsequent builds
+cd ..
+python3 -m venv .venv
+.venv/bin/python -m pip install "dist/<wheel-filename>"
 .venv/bin/python Geo.Python/python/smoke.py
 ```
 
-The wheel is tagged `py3-none-<platform>`: one file per OS, installable on CPython 3.10+.
+Replace `<wheel-filename>` with the filename printed by the build script.
+Append `[view]` to it inside the quotes for viewer support.
 
-## Install with uv (local wheel)
+## Cache expensive viewer scenes
 
-Git clone alone cannot replace a published platform wheel: Native AOT needs the .NET SDK and a C++ toolchain.
+`cached_scene` stores versioned display data. A cache hit skips the builder;
+named selection and measurements in `show()` still work. The result is a
+`DisplayScene`, not editable geometry.
 
-```powershell
-uv venv
-# kernel only:
-uv pip install dist\cambercad-*.whl
-# or kernel + viewer (pyglet, numpy):
-uv pip install "dist\cambercad-*.whl[view]"
+```python
+from camber import Part, cached_scene, show
+
+length = 30
+
+def build():
+    part = Part((-100, -100, -100), (100, 100, 100))
+    return part.cuboid((0, 0, 0), (length, 10, 5), name="blank")
+
+show(cached_scene(build, sources=[__file__], params={"length": length}))
 ```
 
-Wheels for Win/Linux land in repo-root `dist/`. Publishing to PyPI is a separate local checklist (not kept in this repo).
+List every source file or asset that influences the model and put changing
+non-file inputs in JSON-serializable `params`. Changes to these inputs, the
+Camber implementation, or the cache format invalidate the cache. It lives
+in `.camber-cache/` beside the first source (git-ignored); `refresh=True`
+forces a rebuild. An unreadable or unwritable cache file does not prevent a
+freshly built scene from opening.
 
 ## C# solution
 
-Open [`camber.sln`](camber.sln). Projects required for the Python wheel:
+Open [`camber.sln`](camber.sln). Key projects:
 
 | Project | Role |
 |---------|------|
@@ -189,13 +179,11 @@ Open [`camber.sln`](camber.sln). Projects required for the Python wheel:
 | `Triangulation` | Constrained triangulation |
 | `RationalNumbers` | Exact rationals (`BigRational` et al.) |
 
-## Third-party code (GitHub-safe)
+## Third-party code
 
-Full license texts are under [`third_party/`](third_party/).
+See the [vendored Clipper license](third_party/Boost-Software-License-1.0-Clipper.txt).
 
 | Component | License | Where | Notes |
 |-----------|---------|--------|--------|
 | **Clipper** 6.4.2 C# (Angus Johnson) | Boost Software License 1.0 | `NURBS/Triangulator/Clipper.cs` | Polygon clipping / offsets |
 | **DotWrap** 0.3.0 (NuGet, build-time) | MIT | `Geo.Python/Geo.Python.csproj` | Generates the Python native module |
-
-Optional runtime deps (not vendored): **cffi**, and for the viewer **pyglet** / **numpy**.

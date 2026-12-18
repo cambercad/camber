@@ -394,6 +394,36 @@ class AssemblyPartVisibilityTests(unittest.TestCase):
         self.assertTrue(parts["pipe1"]["line_idx"])
         self.assertTrue(parts["pipe2"]["line_idx"])
 
+    def test_part_draw_ranges_stay_in_one_buffer(self):
+        packed = self._two_part_scene(with_curves=True)
+        ranges = glview.part_draw_ranges(packed)
+        self.assertEqual([("pipe1", 0, 3), ("pipe2", 3, 3)], ranges["mesh"])
+        self.assertEqual(["pipe1", "pipe2"], [name for name, _, _ in ranges["line"]])
+        covered = sum(count for _, _, count in ranges["line"])
+        self.assertEqual(len(packed["line_idx"]), covered)
+
+    def test_pick_on_full_scene_skips_hidden_part(self):
+        packed = self._two_part_scene()
+        hidden = glview.pick_name(
+            packed, (0.2, 0.2, 10.0), (0.0, 0.0, -1.0), 0.2, 0.2, hidden={"pipe1"})
+        self.assertNotEqual("pipe1:flange", hidden)
+        shown = glview.pick_name(
+            packed, (0.2, 0.2, 10.0), (0.0, 0.0, -1.0), 0.2, 0.2, hidden={"pipe2"})
+        self.assertEqual("pipe1:flange", shown)
+
+    def test_hiding_does_not_replace_uploaded_buffers(self):
+        from camber.host import Viewer
+        viewer = Viewer.__new__(Viewer)
+        gpu = {"name": "", "packed": {"face_names": ["pipe1:flange", "pipe2:flange"]}}
+        viewer._solid = {"parts": [gpu]}
+        viewer._source_packed = {"mesh_idx": [(0, 1, 2)]}
+        viewer._applied_hidden = frozenset()
+        viewer._span_cache = {}
+        viewer.set_hidden_parts({"pipe1"})
+        self.assertIs(viewer._solid["parts"][0], gpu)
+        self.assertEqual({"pipe1"}, viewer._hidden_parts)
+        self.assertEqual(frozenset({"pipe1"}), viewer._applied_hidden)
+
     def test_pick_skips_hidden_part_packeds(self):
         packed = self._two_part_scene()
         parts = dict(glview.split_packed_by_part(packed))

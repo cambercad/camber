@@ -13,6 +13,11 @@
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
   </PropertyGroup>
 
+  <ItemGroup Condition="$([System.String]::Copy('$(RuntimeIdentifier)').StartsWith('win-'))">
+    <!-- Keep the symbol filename but do not embed the build machine's directory in the wheel. -->
+    <LinkerArg Include="/PDBALTPATH:Geo.Python.pdb" />
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="DotWrap" Version="0.3.0" />
     <ProjectReference Include="..\Geo\Geo.csproj" />

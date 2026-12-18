@@ -11,8 +11,11 @@ from .vec import _xy, _xyz, vec2, vec3
 
 
 class RayHit(object):
-    """Nearest hit from ``Part.raycast``. ``t`` is 0 at the origin and 1 at the
-    far end of the cast segment used by the kernel."""
+    """Nearest hit from ``Solid.raycast`` or ``Section.raycast``.
+
+    ``point`` and ``normal`` are in model coordinates. ``t`` is a fraction
+    along the kernel's cast segment, not a distance in model units.
+    """
 
     __slots__ = ("point", "normal", "t", "triangle_index", "group_id")
 

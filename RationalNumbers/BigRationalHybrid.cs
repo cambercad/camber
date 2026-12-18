@@ -4,6 +4,33 @@ using Rat = GeoCore.BigRational;
 
 namespace GeoCore
 {
+    /// <summary>Opt-in counters for BigRationalClass births. Set CAMBER_RATIONAL_STATS=1.</summary>
+    public static class RationalAllocStats
+    {
+        public static readonly bool Enabled =
+            string.Equals(Environment.GetEnvironmentVariable("CAMBER_RATIONAL_STATS"), "1", StringComparison.Ordinal);
+
+        public static long ClassCtor;
+        public static long HybridBoxFromRat;
+        public static long OpAddRational;
+        public static long OpSubRational;
+        public static long OpMulRational;
+        public static long OpDivRational;
+        public static long SimplifyBox;
+        public static long LimitGrowthBox;
+
+        public static void Reset()
+        {
+            ClassCtor = HybridBoxFromRat = OpAddRational = OpSubRational = OpMulRational = OpDivRational =
+                SimplifyBox = LimitGrowthBox = 0;
+        }
+
+        public static string Format() =>
+            $"classCtor={ClassCtor} hybridBox={HybridBoxFromRat} " +
+            $"op+={OpAddRational} op-={OpSubRational} op*={OpMulRational} op/={OpDivRational} " +
+            $"simplifyBox={SimplifyBox} limitGrowthBox={LimitGrowthBox}";
+    }
+
     // Used to have a nullable BigRational - consumes less memory if not used
     public class BigRationalClass
     {
@@ -12,6 +39,8 @@ namespace GeoCore
 
         public BigRationalClass(Rat value)
         {
+            if (RationalAllocStats.Enabled)
+                Interlocked.Increment(ref RationalAllocStats.ClassCtor);
             Value = value;
         }
 
@@ -191,7 +220,8 @@ namespace GeoCore
             isLongValue = source.isLongValue;
         }
 
-        private BigRationalHybrid(Rat value)
+        /// <summary>Build from an exact <see cref="BigRational"/> (may allocate a wrapper).</summary>
+        public BigRationalHybrid(BigRational value)
         {
             this.value = 0; // Not used when isLongValue is false
             rationalValue = null;
@@ -199,15 +229,42 @@ namespace GeoCore
             isLongValue = false;
             // An already coprime fraction must not pay for another GCD. Integers
             // that fit in a long use the same fast path Simplify would reach.
-            if (value.IsReduced && value.FastDenominator.IsUnit && value.FastNumerator.TryGetInt64(out long integer))
+            if (TryPromoteToLong(ref value, out long integer))
             {
                 this.value = integer;
                 isSimplified = true;
                 isLongValue = true;
                 return;
             }
+            // Cancel shared 2/3/5 only when that yields a long integer. Otherwise
+            // keep the caller's unreduced representation (Numerator/Denominator
+            // observability and hash-before-Simplify behavior).
+            var trimmed = value;
+            trimmed.LimitGrowth();
+            if (TryPromoteToLong(ref trimmed, out integer))
+            {
+                this.value = integer;
+                isSimplified = true;
+                isLongValue = true;
+                return;
+            }
+            if (RationalAllocStats.Enabled)
+                Interlocked.Increment(ref RationalAllocStats.HybridBoxFromRat);
             rationalValue = new BigRationalClass(value);
             isSimplified = value.IsReduced;
+        }
+
+        /// <summary>Exact value as <see cref="BigRational"/> (no wrapper allocation for the long path).</summary>
+        public BigRational ToBigRational() => GetRationalValue();
+
+        /// <summary>
+        /// True when <paramref name="value"/> is an integer that fits in <see cref="long"/>.
+        /// Denominator must be 1 (unit); the fraction need not be marked reduced yet.
+        /// </summary>
+        private static bool TryPromoteToLong(ref Rat value, out long integer)
+        {
+            integer = 0;
+            return value.FastDenominator.IsUnit && value.FastNumerator.TryGetInt64(out integer);
         }
 
         // This is the only method that mutates a BigRationalHybrid in place.
@@ -215,26 +272,29 @@ namespace GeoCore
         {
             if (isSimplified)
                 return;
-            
-            // Ordinary struct assignment shares this wrapper. Detach before
-            // normalization so another copy (including a dictionary key or a
-            // concurrent reader) never observes partially updated numerator/denominator.
-            rationalValue = rationalValue == null
-                ? new BigRationalClass((Rat)value)
-                : new BigRationalClass(rationalValue.Value);
-            rationalValue.Simplify();
-
-            if(rationalValue.Denominator() == 1)
+            if (isLongValue)
             {
-                var num = rationalValue.Numerator();
-                if(num >= long.MinValue && num <= long.MaxValue)
-                {
-                    this.value = (long)num;
-                    isLongValue = true;
-                }
+                isSimplified = true;
+                return;
             }
 
-            isSimplified= true;
+            // Work on a private Rat copy so shared wrappers are never mutated.
+            Rat work = rationalValue == null ? (Rat)value : rationalValue.Value;
+            work.Simplify();
+            if (TryPromoteToLong(ref work, out long integer))
+            {
+                value = integer;
+                isLongValue = true;
+                rationalValue = null;
+                isSimplified = true;
+                return;
+            }
+
+            // Non-long result still needs a detached wrapper for concurrent readers.
+            if (RationalAllocStats.Enabled)
+                Interlocked.Increment(ref RationalAllocStats.SimplifyBox);
+            rationalValue = new BigRationalClass(work);
+            isSimplified = true;
         }
 
         /// <summary>
@@ -247,30 +307,31 @@ namespace GeoCore
             if (isSimplified || isLongValue)
                 return;
 
-            rationalValue = rationalValue == null
-                ? new BigRationalClass((Rat)value)
-                : new BigRationalClass(rationalValue.Value);
-            rationalValue.LimitGrowth();
-
-            if (rationalValue.Value.IsReduced && rationalValue.Denominator() == 1)
+            Rat work = rationalValue == null ? (Rat)value : rationalValue.Value;
+            work.LimitGrowth();
+            if (TryPromoteToLong(ref work, out long integer))
             {
-                var num = rationalValue.Numerator();
-                if (num >= long.MinValue && num <= long.MaxValue)
-                {
-                    this.value = (long)num;
-                    isLongValue = true;
-                    isSimplified = true;
-                    return;
-                }
+                value = integer;
+                isLongValue = true;
+                isSimplified = true;
+                rationalValue = null;
+                return;
             }
 
-            isSimplified = rationalValue.Value.IsReduced;
+            // Detach before publishing the trimmed fraction.
+            if (RationalAllocStats.Enabled)
+                Interlocked.Increment(ref RationalAllocStats.LimitGrowthBox);
+            rationalValue = new BigRationalClass(work);
+            isSimplified = work.IsReduced;
         }
 
         public bool IsInt32
         {
             get { return isLongValue && value >= int.MinValue && value <= int.MaxValue; }
         }
+
+        /// <summary>True when this value uses the allocation-free Int64 representation.</summary>
+        public bool IsLong => isLongValue;
 
         public double ToDouble()
         {
@@ -957,27 +1018,44 @@ namespace GeoCore
 
         public static BigRationalHybrid operator +(in BigRationalHybrid lhs, in BigRationalHybrid rhs)
         {
-            if (!lhs.isLongValue || !rhs.isLongValue || !TryAdd(lhs.value, rhs.value, out var result))
+            if (lhs.isLongValue && rhs.isLongValue)
             {
-                return new BigRationalHybrid(lhs.GetRationalValue() + rhs.GetRationalValue());
-            }            
-            return new BigRationalHybrid(result);
+                if (TryAdd(lhs.value, rhs.value, out var result))
+                    return new BigRationalHybrid(result);
+                return new BigRationalHybrid(Rat.FromFraction(
+                    new FastBigInteger(lhs.value) + new FastBigInteger(rhs.value),
+                    new FastBigInteger(1)));
+            }
+            if (RationalAllocStats.Enabled)
+                Interlocked.Increment(ref RationalAllocStats.OpAddRational);
+            return new BigRationalHybrid(lhs.GetRationalValue() + rhs.GetRationalValue());
         }
         public static BigRationalHybrid operator -(in BigRationalHybrid lhs, in BigRationalHybrid rhs)
         {
-            if (!lhs.isLongValue || !rhs.isLongValue || !TrySubtract(lhs.value, rhs.value, out var result))
+            if (lhs.isLongValue && rhs.isLongValue)
             {
-                return new BigRationalHybrid(lhs.GetRationalValue() - rhs.GetRationalValue());
+                if (TrySubtract(lhs.value, rhs.value, out var result))
+                    return new BigRationalHybrid(result);
+                return new BigRationalHybrid(Rat.FromFraction(
+                    new FastBigInteger(lhs.value) - new FastBigInteger(rhs.value),
+                    new FastBigInteger(1)));
             }
-            return new BigRationalHybrid(result);
+            if (RationalAllocStats.Enabled)
+                Interlocked.Increment(ref RationalAllocStats.OpSubRational);
+            return new BigRationalHybrid(lhs.GetRationalValue() - rhs.GetRationalValue());
         }
         public static BigRationalHybrid operator -(in BigRationalHybrid rhs)
         {
-            if (!rhs.isLongValue || !TrySubtract(0, rhs.value, out var result))
+            if (rhs.isLongValue)
             {
-                return new BigRationalHybrid(-rhs.GetRationalValue());
+                if (TrySubtract(0, rhs.value, out var result))
+                    return new BigRationalHybrid(result);
+                return new BigRationalHybrid(Rat.FromFraction(
+                    -new FastBigInteger(rhs.value), new FastBigInteger(1)));
             }
-            return new BigRationalHybrid(result);
+            if (RationalAllocStats.Enabled)
+                Interlocked.Increment(ref RationalAllocStats.OpSubRational);
+            return new BigRationalHybrid(-rhs.GetRationalValue());
         }
 
         //private static bool WillOverflowMul(int a, int b)
@@ -1003,11 +1081,17 @@ namespace GeoCore
 
         public static BigRationalHybrid operator *(in BigRationalHybrid lhs, in BigRationalHybrid rhs)
         {
-            if (!lhs.isLongValue || !rhs.isLongValue || !TryMultiply(lhs.value, rhs.value, out var result))
+            if (lhs.isLongValue && rhs.isLongValue)
             {
-                return new BigRationalHybrid(lhs.GetRationalValue() * rhs.GetRationalValue());
+                if (TryMultiply(lhs.value, rhs.value, out var result))
+                    return new BigRationalHybrid(result);
+                return new BigRationalHybrid(Rat.FromFraction(
+                    new FastBigInteger(lhs.value) * new FastBigInteger(rhs.value),
+                    new FastBigInteger(1)));
             }
-            return new BigRationalHybrid(result);
+            if (RationalAllocStats.Enabled)
+                Interlocked.Increment(ref RationalAllocStats.OpMulRational);
+            return new BigRationalHybrid(lhs.GetRationalValue() * rhs.GetRationalValue());
         }
 
         private static bool TryDivide(long a, long b, out long result)
@@ -1024,11 +1108,20 @@ namespace GeoCore
 
         public static BigRationalHybrid operator /(in BigRationalHybrid lhs, in BigRationalHybrid rhs)
         {
-            if (!lhs.isLongValue || !rhs.isLongValue || !TryDivide(lhs.value, rhs.value, out var result))
+            if (lhs.isLongValue && rhs.isLongValue)
             {
-                return new BigRationalHybrid(lhs.GetRationalValue() / rhs.GetRationalValue());
+                if (TryDivide(lhs.value, rhs.value, out var result))
+                    return new BigRationalHybrid(result);
+                // Non-exact long/long: build one fraction from the two longs.
+                // Avoids materializing two temporary Rat values via GetRationalValue.
+                if (rhs.value == 0)
+                    throw new DivideByZeroException();
+                return new BigRationalHybrid(Rat.FromFraction(
+                    new FastBigInteger(lhs.value), new FastBigInteger(rhs.value)));
             }
-            return new BigRationalHybrid(result);
+            if (RationalAllocStats.Enabled)
+                Interlocked.Increment(ref RationalAllocStats.OpDivRational);
+            return new BigRationalHybrid(lhs.GetRationalValue() / rhs.GetRationalValue());
         }
 
         public static bool operator ==(in BigRationalHybrid lhs, in BigRationalHybrid rhs)

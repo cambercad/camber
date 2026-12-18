@@ -1,32 +1,60 @@
 # Camber (Python)
 
-`camber` is a pip-installable CAD kernel: sketch, extrude, boolean, STL/STEP. The 3D viewer (pyglet) is **optional**.
+Camber is a Python CAD kernel for sketching, solid modeling, and export.
+Install `cambercad` and import it as `camber`. Add `[view]` for the optional
+OpenGL viewer, interactive sketching, modeling workspace, and still rendering.
 
-Published package: **`cambercad`**. Import: **`import camber`**.
-
-```text
-pip install cambercad
-pip install "cambercad[view]"
+```sh
+python -m pip install cambercad
+# Or, with the viewer:
+python -m pip install "cambercad[view]"
 ```
+
+For a checkout, see the [wheel build instructions](../README.md#build-the-wheel-windows)
+or [Linux/WSL instructions](../README.md#build-the-wheel-linux--wsl-ubuntu-2404).
+Install the matching wheel from the repository root's `dist/` folder. Setting
+`PYTHONPATH` to `Geo.Python/python` alone does not provide the native library.
+
+## Run the examples
+
+From `Geo.Python`, using the Python environment where you installed the wheel:
+
+```sh
+python python/smoke.py
+python python/view_smoke.py
+```
+
+The first script validates a cuboid and its STL export without opening a window;
+the second shows the same solid and needs the `view` extra. Click a face, edge,
+or point to copy its name; Ctrl-click to select more than one.
+
+`Part` owns sketches, solids, names, operation history, and the default tolerance.
+Build from a `Sketch` (`sk.extrude`, `sk.revolve`), modify a `Solid`
+(`solid.shell`, `solid.fillet`, `solid.hole`), and combine solids through
+their owning `Part` (`part.union`, `part.batch_subtract`). See the
+[API reference](python/docs/camber-api.html) and
+[standalone examples](python/examples/standalone/).
+
+Try [sphere/cube CSG](python/examples/standalone/csg_sphere_cube.py),
+[sketch triangulation](python/examples/standalone/sketch_triangulate.py),
+the [planetary gearbox](python/examples/standalone/planetary_gearbox.py),
+[herringbone gears](python/examples/standalone/v_gear.py), or
+the [shell gallery](python/examples/standalone/shell_showcase.py).
+For a standalone interactive sketch, **Finish** copies the generated Python:
+
+```sh
+python -c "from camber import Part; Part((-50, -50, -50), (50, 50, 50)).sketch_interactive(plane='xy', name='profile')"
+```
+
+## Experimental modeling workspace
 
 The full GUI modeling mode is **experimental and incomplete**. The Operations
 tab provides searchable forms for geometry operations, derived from the Python
-API signatures. Complex inputs and sketches using unsupported Python constructs still need
-direct Python editing. With a wheel built from this checkout and the viewer dependencies
-installed, start it with:
+API signatures. Complex inputs and unsupported sketch constructs still need
+direct Python editing. With the `view` extra installed, start it with:
 
 ```text
 python -c "import camber; camber.modeling.open('my_part.py')"
-```
-
-From the repository root on Windows, use `.\.venv\Scripts\python.exe` in place of
-`python` if the project virtual environment is not activated.
-
-The same entry point works from a Python script:
-
-```python
-import camber
-camber.modeling.open("my_part.py")
 ```
 
 If the file does not exist, the workspace starts with an unsaved Part. Add sketches and features from the toolbar; select a feature to edit its parameters or Python block, then Apply and Save. The Python file remains the model definition. A failed rebuild leaves the previous geometry visible. Double-click a sketch to edit its geometry, constraints and dimensions. Unsupported sketch constructs remain editable through their Python block without losing information.
@@ -100,14 +128,9 @@ parameter editor; Apply rebuilds dependent features. Expand a feature to select
 its profile. Preview shows that feature's result; Show final restores the finished
 part. Supported constrained sketches can be reopened without dropping their constraints.
 
-For a complete source-backed example with ribs, a stepped bearing bore and four
-counterbored mounting holes, open `python/examples/modeling/bearing_housing.py`
-in modeling mode, or run that script directly.
-
-For an assembly example with revolved, grooved races and nine rolling elements,
-run `python python/examples/modeling/ball_bearing/bearing.py`. Select a race in
-the assembly tree and choose **Open component model** to edit its sketches and
-features. Save the component, then choose **Back to assembly** to rebuild it.
+Open the [bearing housing](python/examples/modeling/bearing_housing.py) or
+[ball bearing assembly](python/examples/modeling/ball_bearing/bearing.py) in
+modeling mode. Both scripts can also be run directly.
 
 ### Automated GUI testing
 
@@ -177,106 +200,10 @@ with GuiControlServer(driver) as server:  # Create on the GUI thread.
     pyglet.app.run()
 ```
 
-This folder is also the **wheel build** (Native AOT + DotWrap), not the old GeoScriptViewer scripts (`from Geo import …`).
+## Reusable viewer controls
 
----
-
-## What you need (Windows)
-
-Do this once. Skip a step only if you already have it.
-
-1. **Python 3.10+**  
-   In a terminal: `python --version`  
-   If that fails, install Python from python.org and tick **Add python.exe to PATH**.
-
-2. **.NET SDK** (this tree targets `net10.0`)  
-   `dotnet --version` should print a recent SDK.  
-   https://dotnet.microsoft.com/download
-
-3. **C++ build tools** (needed to *publish* the native library, not to run Python later)  
-   Visual Studio Installer → **Desktop development with C++**  
-   (or Build Tools with the MSVC + Windows SDK workloads).
-
-4. A **PowerShell** window. Run all commands below in the **same** window after you activate the venv.
-
----
-
-## 1. Open this folder and make a venv
-
-```powershell
-cd <camber-repo>\Geo.Python
-
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-```
-
-You should see `(.venv)` in the prompt. If Windows blocks the script:
-
-```powershell
-Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
-.\.venv\Scripts\Activate.ps1
-```
-
-Always use **this** Python from now on (`where.exe python` should point inside `.venv`).
-
----
-
-## 2. Build the wheel
-
-Still in `Geo.Python`, venv active:
-
-```powershell
-.\publish-wheel.ps1
-```
-
-This compiles the Native AOT library and writes a `.whl` under `dist\`. First run can take several minutes.
-
-If it fails with linker / `cl.exe` / C++ errors, you do not have the C++ workload (step 3 above).
-
----
-
-## 3. Install camber + the viewers
-
-Still in the same venv:
-
-```powershell
-python -m pip install --upgrade pip
-python -m pip install --force-reinstall (Get-ChildItem dist\camber*.whl | Select-Object -Last 1).FullName
-# Kernel needs cffi (usually pulled in by the wheel). Viewer is optional:
-python -m pip install "pyglet>=3.0.dev11,<4" numpy
-```
-
-The viewer currently uses the pyglet 3 development release for its graphics API
-and native file dialogs. Pyglet 2 is no longer supported by this checkout.
-
-Check:
-
-```powershell
-python -c "import camber, pyglet; print('ok', camber.__file__)"
-```
-
-If `import camber` fails, the wheel is not installed in **this** venv. Activate `.venv` again and retry step 3.
-
-If `import pyglet` fails: `python -m pip install "pyglet>=3.0.dev11,<4" numpy`.
-
----
-
-## 4. Run an example (no window)
-
-From `Geo.Python`:
-
-```powershell
-python python\smoke.py
-```
-
-You should see `ok … triangles` and an STL path. That does **not** open a viewer.
-
----
-
-## 5. Run with the OpenGL viewer (3D window)
-
-The viewer's dockable UI is a reusable pyglet module (`python/camber/gui.py`).
-Run `python python/examples/standalone/control_gallery.py` from `Geo.Python`
+The viewer's dockable UI is available as `camber.gui`. Run the
+[control gallery](python/examples/standalone/control_gallery.py)
 to try its tabs, splitters, text fields, choice controls, trees, and light/dark
 themes without loading a CAD model. The gallery's theme button switches at
 runtime; other pyglet consumers can call `ui.set_theme("light")` or
@@ -363,159 +290,40 @@ chooses the configured cancel button (automatically `Cancel` when present).
 Long messages scroll with the mouse wheel. A missing cancel choice means
 Escape does not dismiss the dialog.
 
-From `Geo.Python`:
-
-```powershell
-python -c @"
-from camber import Part, vec3
-part = Part(vec3(-10), vec3(10), tolerance=0.05)
-sk = part.sketch('xy', name='box')
-sk.add_line((0, 0), (2, 0))
-sk.add_line((2, 0), (2, 2))
-sk.add_line((2, 2), (0, 2))
-sk.add_line((0, 2), (0, 0))
-cube = sk.extrude(2.0, name='cube')
-hole = part.cylinder(origin=(1, 1, -0.5), radius=0.4, height=3.0, name='cyl')
-(cube - hole).show()
-"@
-```
-
-A window should open. Click a face/edge/point to copy its name. **Ctrl-click** = multi-select.
-
-`Part` is a modelling document: it owns sketches, geometry, names, operation
-history and the default tolerance. `Solid` is a solid body within that document.
-A Part can contain multiple solids, including intermediate modelling results.
-
-The Python API follows the geometry being edited: construct from a `Sketch`
-(`sk.extrude(...)`, `sk.revolve(...)`), modify a `Solid`
-(`cube.shell(...)`, `cube.fillet(...)`, `cube.hole(...)`), and combine solids
-through their owning `Part` (`part.union(...)`, `part.batch_subtract(...)`).
-The [API reference](python/docs/camber-api.html) groups methods from metadata
-on their definitions.
-
-Same example as a file:
-
-```powershell
-python python\view_smoke.py
-```
-
-Classic CSG example (sphere ∩ cube, minus three cylinders — like the screenshot). **Rebuild the wheel first** (`sphere` and `axis=` cylinders are new):
-
-```powershell
-.\publish-wheel.ps1
-python -m pip install --force-reinstall (Get-ChildItem dist\camber*.whl | Select-Object -Last 1).FullName
-python python\examples\standalone\csg_sphere_cube.py
-```
-
-Triangulate a sketch into an open sheet (not a volume) and show it with a cube:
-
-```powershell
-python python\examples\standalone\sketch_triangulate.py
-```
-
-Herringbone (double-helical) involute gear — Citroën chevron:
-
-```powershell
-python python\examples\standalone\v_gear.py
-```
-
-3:1 planetary gearbox (ring fixed, carrier output; involute sun / planets / internal ring):
-
-```powershell
-python python\examples\standalone\planetary_gearbox.py
-```
-
-Shell gallery (analytic cylinder and sphere offsets, CSG trimming, a filleted
-shell rim, and the generic triangle-mesh fallback on a twisted loft):
-
-```powershell
-python python\examples\standalone\shell_showcase.py
-```
+## Shell joins
 
 Outward shelling defaults to sharp joins; pass `join="round"` to round
 supported convex joins with the wall thickness as radius. The opening rim
 stays sharp. Inward rounded joins and unsupported concave corners still fail
 explicitly rather than returning an open or self-intersecting shell.
 
----
-
-## 6. Interactive sketch (optional)
-
-Draw in the viewer; **Finish** copies camber Python to the clipboard.
-
-```powershell
-python -c "from camber import Part, vec3; Part(vec3(-50), vec3(50)).sketch_interactive(plane='xy', name='box')"
-```
-
----
-
-## Everyday use after the wheel exists
-
-```powershell
-cd <camber-repo>\Geo.Python
-.\.venv\Scripts\Activate.ps1
-python python\smoke.py
-```
-
-Rebuild the wheel only after you change C# (`NativePart.cs`, Geo, …) or the Python package under `python\camber\`:
-
-```powershell
-.\publish-wheel.ps1
-python -m pip install --force-reinstall (Get-ChildItem dist\camber*.whl | Select-Object -Last 1).FullName
-```
-
----
-
-## Layout
-
-| Path | What it is |
-|------|------------|
-| `python/camber/` | Public package (`Part`, `show`, sketch UI) |
-| `python/smoke.py` | Kernel smoke test (no viewer) |
-| `python/view_smoke.py` | Same part, opens Polyscope |
-| `python/examples/standalone/` | Standalone modeling examples and their helpers |
-| `NativePart.cs` | Thin C# FFI for the wheel |
-| `publish-wheel.ps1` | Publish AOT + build `dist\*.whl` |
-| `dist/` | Output wheels (generated) |
-
-`PYTHONPATH` to `python\` is **not** enough: the native `_camber_native` library only arrives via the installed wheel.
-
----
-
 ## Troubleshooting
 
-| Symptom | Fix |
-|---------|-----|
-| `No module named 'camber'` | Activate `.venv`, reinstall the `.whl` from `dist\` |
-| `The OpenGL viewer needs pyglet` / import error on `show()` | `python -m pip install "pyglet>=3.0.dev11,<4" numpy` |
-| Two Pythons / “works in IDE, not in terminal” | `where.exe python` — must be `Geo.Python\.venv\Scripts\python.exe` |
-| Publish fails at link | Install VS **Desktop development with C++** |
-| Old geometry after code changes | Rebuild wheel (`publish-wheel.ps1`) **and** `--force-reinstall` the new `.whl` |
+- If `import camber` fails, use `python -m pip show cambercad` to check the
+  active interpreter. Install the wheel with that same `python -m pip`.
+- If the viewer dependencies are missing, install the `view` extra. It uses
+  pyglet 3 (`>=3.0.dev11,<4`) and NumPy; pyglet 2 is not supported.
+- If installed code is stale after a C# or `python/camber/` change, rebuild
+  and reinstall the exact wheel for your platform with `--force-reinstall`.
 
+## Image feedback
 
-## Complete racing bicycle and image feedback
+`camber.render_views(obj, "views.png")` saves a contact sheet with six axis-aligned
+views and two isometrics by default. For a single perspective PNG, use:
 
-The [engineering models gallery](python/examples/engineering_models/README.md)
-also contains the gearbox, impeller, wrench, construction bricks, and connectors.
-
-The [racing bicycle example](python/examples/engineering_models/racing_bike.md) builds a full sketch-driven
-road bike using nested wheel, drivetrain and component assemblies. From the
-repository root with a locally built wheel installed:
-
-```bash
-.venv/bin/python Geo.Python/python/examples/engineering_models/racing_bike.py
-.venv/bin/python Geo.Python/python/examples/engineering_models/racing_bike.py --render output/racing-bike
+```python
+camber.render_image(obj, "perspective.png",
+                    camera={"eye": (80, -100, 60), "target": (0, 0, 0), "fov": 40})
 ```
 
-`camber.render_views(obj, "views.png")` captures six orthographic views and two
-isometrics in one image using the existing viewer. It needs no new rendering
-packages. Both `render_views` and `camber.show` accept an optional `colors` mapping
-from entity-name patterns to RGB triples.
+Both use OpenGL and the `view` extra. `render_views`, `render_image`, and `show`
+accept `colors`, a mapping from entity-name patterns to RGB triples in `[0, 1]`.
 
 Feature edges can be inspected with `solid.curve_names`. These are the named
 edges accepted by `solid.fillet` and `solid.chamfer`, excluding mesh diagonals.
 An edge's two incident face names can be given in either order.
 
+## Assembly checks and inspection
 
 ### Assembly solve diagnostics
 
@@ -561,11 +369,12 @@ assemblies with many intersecting bounding boxes.
 
 ### Section views and measurements
 
-In the ordinary 3D viewer, press **I** to open Inspect. In its **Measure** tab,
-Ctrl-click two named points, edges or faces and choose **Measure minimum distance**. All combinations
-are supported, including edge–surface. Picking and closest-distance calculations
-run on the CPU in C# using cached BVHs; Python only handles viewer data and UI.
-Distances follow the displayed geometry's tessellation tolerance.
+In the ordinary 3D viewer, press **I** to open Inspect, then select **Measure**.
+Select an entity to see available properties such as tessellated face area,
+sampled edge length, analytic radius or diameter, or point coordinates. Ctrl-click
+to select two named points, edges, or faces, then choose **Measure minimum
+distance**. All combinations are supported. Distances use model units and
+follow the displayed geometry's tessellation tolerance.
 
 In the **Cross section** tab, turn on **Enable cross section**. Choose the plane's
 normal axis, align to the view or a selected planar face, or set any orientation
@@ -602,6 +411,8 @@ These are straight point-to-point distances. Arbitrary two surface picks do not
 establish minimum clearance or minimum wall thickness. Ray picks and caps use
 the existing tessellated geometry and exact predicate kernel.
 
+## Modeling techniques
+
 ### Surface lofts
 
 `part.loft_surface(sections)` creates an uncapped NURBS sheet (`is_volume` is
@@ -631,11 +442,8 @@ and arbitrary guide reparameterization are not supported yet. Rational sections
 must have equal weights after degree/knot matching. Adjacent-face tangency and
 curvature matching are not implied by the vector controls.
 
-Run the constrained-sketch example (opens the existing viewer by default):
-
-```bash
-.venv/bin/python Geo.Python/python/examples/standalone/surface_loft.py
-```
+See the [constrained-sketch example](python/examples/standalone/surface_loft.py)
+for a working surface loft.
 
 ### Matched loft faces and explicit first curves
 
@@ -689,9 +497,10 @@ styles and optional tangents. Guides and profile correspondence are under
 The inspection example has four constrained rectangular sections, varying dimensions
 and twist, four side faces and two caps:
 
-```bash
-.venv/bin/python Geo.Python/python/examples/standalone/loft_transition.py
-.venv/bin/python Geo.Python/python/examples/standalone/loft_transition.py --sections
+```sh
+# From Geo.Python:
+python python/examples/standalone/loft_transition.py
+python python/examples/standalone/loft_transition.py --sections
 ```
 
 ### Tessellation density
@@ -839,7 +648,7 @@ thread-safety guarantee for shared objects or viewer operations.
 ### Face names and rebuilds
 
 Give features and sketch elements explicit names when their faces will be used
-by later features or assembly mates. A name such as `frame_head_tube-Side`
+by later features or assembly mates. A name such as `housing_boss-Side`
 expresses the generating feature and face role. Internal numeric face IDs only
 associate geometry and metadata during execution; they are not persistent
 references and may change on rebuild.
@@ -862,7 +671,7 @@ geometry can still be built and inspected. Diagnostic numeric suffixes are not
 stable references and must not be used to migrate an old selector automatically.
 
 For a fillet or chamfer, an authored support pair such as
-`[frame_top_tube-Side,frame_head_tube-Side]` may identify a unique connected edge
+`["housing_boss-Side", "housing_web-Side"]` may identify a unique connected edge
 even when either surface has several regions. Zero or multiple matching edges
 raise an error. An explicit edge ordinal cannot expand split ancestors. Face
 datums still require one unambiguous region.

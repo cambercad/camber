@@ -216,12 +216,16 @@ def catalog_from_scene(scene, frame=None, reserved_names=None):
         if not uniquify and name in used:
             continue
         used.add(name)
-        items.append(curve_entry(
+        entry = curve_entry(
             name,
             [_as_xyz(p) for p in pts],
             closed=bool(curve.get("closed")),
             source=SOURCE_MODEL,
-        ))
+        )
+        for field in ("edge_type", "length", "radius"):
+            if field in curve:
+                entry[field] = curve[field]
+        items.append(entry)
     for pt in getattr(scene, "points", None) or ():
         if not isinstance(pt, dict):
             continue
