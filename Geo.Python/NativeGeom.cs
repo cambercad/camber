@@ -4,6 +4,7 @@ using CSG;
 using Curves;
 using DotWrap;
 using GeoCore;
+using Clipper2 = Clipper2Lib;
 
 namespace GeoPy;
 
@@ -11,6 +12,44 @@ namespace GeoPy;
 [DotWrapExpose]
 public class NativeGeom
 {
+    public static string XyFootprint(string packedTriangles)
+    {
+        var triangles = NativePack.ReadLoops2(packedTriangles);
+        var polygons = new List<List<Vec2D>>(triangles.Count);
+        foreach (var triangle in triangles)
+        {
+            if (triangle.Count != 3)
+                continue;
+            Vec2D a = triangle[1] - triangle[0];
+            Vec2D b = triangle[2] - triangle[0];
+            double area = a.X * b.Y - a.Y * b.X;
+            if (area == 0)
+                continue;
+            // A view from above covers every projected face, including down-facing ones.
+            if (area < 0)
+                triangle.Reverse();
+            polygons.Add(triangle);
+        }
+        if (polygons.Count == 0)
+            return NativePack.WriteLoops2(polygons);
+
+        // Bound the integer working area so the clipping sweep can compare slopes reliably.
+        const double GridSize = 100_000_000;
+        double scale = GridSize * NURBS.PolygonManipulator.Scaling(out Vec2D shift, polygons);
+        var subjects = new Clipper2.Paths64(polygons.Count);
+        foreach (var triangle in polygons)
+        {
+            var path = new Clipper2.Path64(3);
+            foreach (var vertex in triangle)
+                path.Add(new Clipper2.Point64((vertex.X + shift.X) * scale, (vertex.Y + shift.Y) * scale));
+            subjects.Add(path);
+        }
+        var result = Clipper2.Clipper.Union(subjects, Clipper2.FillRule.NonZero);
+        var loops = result.Select(path => path.Select(vertex => new Vec2D(
+            vertex.X / scale - shift.X, vertex.Y / scale - shift.Y)).ToList()).ToList();
+        return NativePack.WriteLoops2(loops);
+    }
+
     public static string Triangulate(string packedLoops, string packedVolume)
     {
         var loops = NativePack.ReadLoops2(packedLoops);

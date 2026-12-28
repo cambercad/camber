@@ -88,13 +88,13 @@ class CameraTests(unittest.TestCase):
 
 class BackendFactoryTests(unittest.TestCase):
     def test_list_and_gl_backend(self):
-        self.assertEqual(list_backends(), ["gl", "auto"])
+        self.assertEqual(list_backends(), ["gl", "auto", "pathtrace"])
         backend = get_backend("gl", size=(128, 128))
         self.assertEqual(backend.name, "gl")
         backend.close()
 
     def test_unknown_backend(self):
-        for name in ("raymarch", "pathtrace", "pt"):
+        for name in ("raymarch", "pt"):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 get_backend(name)
 

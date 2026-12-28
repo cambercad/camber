@@ -40,6 +40,52 @@ Try [sphere/cube CSG](python/examples/standalone/csg_sphere_cube.py),
 the [planetary gearbox](python/examples/standalone/planetary_gearbox.py),
 [herringbone gears](python/examples/standalone/v_gear.py), or
 the [shell gallery](python/examples/standalone/shell_showcase.py).
+
+## XY footprints and floor plans
+
+Use `xy_footprint(*solids)` for the top-down outline of furniture or other
+objects. It projects the tessellated geometry onto XY and unions all projected
+faces, including faces at different heights. The returned contours use the
+input model coordinates and preserve concavity, disconnected regions, and
+through holes. You can also pass a `(vertices, triangles)` mesh pair.
+
+```python
+from camber import xy_footprint
+
+for contour in xy_footprint(seat, backrest, legs):
+    plan.add_path(contour, closed=True, style="context")
+```
+
+`floor_plan` makes a horizontal section from a solid, a sequence of solids, or
+an assembly in its current pose. It exports print-scale SVG without the `view`
+extra. Provide the cut elevation in world coordinates and explicitly choose the
+solids and dimensions that belong on the sheet:
+
+```python
+from camber import Part, floor_plan
+
+part = Part((-1000, -1000, -1000), (6000, 5000, 4000))
+blank = part.cuboid((0, 0, 0), (5000, 4000, 2600))
+room = part.cuboid((240, 240, -100), (4760, 3760, 2700))
+walls = part.subtract(blank, room)
+
+plan = floor_plan(walls, elevation=1300)
+plan.add_dimension((0, 0), (5000, 0), axis="x", at=-450)
+plan.add_dimension((0, 0), (0, 4000), axis="y", at=-450)
+plan.add_label((2500, 2000), "Room")
+plan.save_svg("floor.svg", scale=100)
+```
+
+Coordinates and dimension values use model units. SVG print scale assumes
+millimetres unless you supply `mm_per_unit`. Labels, door symbols and dimensions
+are drawing annotations, not constraints or inferred construction details.
+Use `DimensionStyle` for slash ticks or open arrows, above-line or inline text,
+and numeric formatting. Pass it as `dimension_style=` to `save_svg`, or as
+`style=` on individual dimensions (for example, for a `d` thickness prefix).
+Re-export with `show_doors=False` or `show_dimensions=False` to hide those
+annotations without changing the cut.
+The [API reference](python/docs/camber-api.html#floor_plan) documents the options.
+
 For a standalone interactive sketch, **Finish** copies the generated Python:
 
 ```sh
@@ -73,6 +119,9 @@ The document toolbar provides New, Open, Save, Undo and Redo. Keyboard shortcuts
 are Ctrl+N/O/S, Ctrl+Z/Y, and Ctrl+Enter to apply the current feature. Undo inside
 a text field edits that field; outside it, Undo restores the previous model revision.
 Switching features, saving or closing prompts before discarding unapplied edits.
+File pickers are native on Windows. On Linux they use Zenity (GTK) or KDialog
+(KDE) when available, with Tk (`python3-tk` on Ubuntu) as a fallback. Install
+one of those desktop helpers if a picker is unavailable.
 The feature tree can be filtered. Frame placement offers **Pick planar face**;
 select a face in the viewport, or press Esc to cancel picking.
 
@@ -302,7 +351,7 @@ explicitly rather than returning an open or self-intersecting shell.
 - If `import camber` fails, use `python -m pip show cambercad` to check the
   active interpreter. Install the wheel with that same `python -m pip`.
 - If the viewer dependencies are missing, install the `view` extra. It uses
-  pyglet 3 (`>=3.0.dev11,<4`) and NumPy; pyglet 2 is not supported.
+  pyglet 2.1 (`>=2.1,<3`) and NumPy.
 - If installed code is stale after a C# or `python/camber/` change, rebuild
   and reinstall the exact wheel for your platform with `--force-reinstall`.
 
@@ -316,12 +365,110 @@ camber.render_image(obj, "perspective.png",
                     camera={"eye": (80, -100, 60), "target": (0, 0, 0), "fov": 40})
 ```
 
-Both use OpenGL and the `view` extra. `render_views`, `render_image`, and `show`
-accept `colors`, a mapping from entity-name patterns to RGB triples in `[0, 1]`.
+Both use OpenGL and the `view` extra by default. `render_views`, `render_image`,
+and `show` accept `colors`, a mapping from entity-name patterns to RGB triples
+in `[0, 1]`.
 
 Feature edges can be inspected with `solid.curve_names`. These are the named
 edges accepted by `solid.fillet` and `solid.chamfer`, excluding mesh diagonals.
 An edge's two incident face names can be given in either order.
+
+### Path-traced stills
+
+Install `pip install "cambercad[pathtracing]"` for headless NVIDIA OptiX
+rendering. It requires Python 3.12+, a supported NVIDIA GPU and current driver
+on Windows x64 or Linux x86-64, but does not need a CUDA toolkit, OpenGL context,
+or the `view` extra. Use `cambercad[view,pathtracing]` to also install Camber's
+interactive OpenGL viewer.
+
+```python
+from camber import Part, render_image
+
+part = Part((-100, -100, -100), (100, 100, 100), tolerance=0.01)
+block = part.cuboid((-20, -15, 0), (20, 15, 25), name="block")
+render_image(
+    block, "block.png",
+    camera={"eye": (80, -100, 60), "target": (0, 0, 12), "fov": 40},
+    backend="pathtrace", size=(1280, 720), samples=32, denoiser="auto",
+)
+```
+
+`samples` is samples per pixel per image. `denoiser="auto"` uses OptiX
+denoising when available; `"none"` gives a raw render and `"optix"` requires
+OptiX denoising. Select `denoiser="dlss", dlss_quality="balanced"` for DLSS
+Ray Reconstruction on an RTX GPU with an NVIDIA R620 or newer driver. DLSS is
+opt-in and reports an error if unavailable. The [glass and metal sculpture demo](python/examples/standalone/pathtrace_checkerboard.py)
+uses DLSS by default. From the repository root, with the `view` and
+`pathtracing` extras installed, open the interactive Warp-OptiX window with:
+
+```shell
+python Geo.Python/python/examples/standalone/pathtrace_checkerboard.py --live
+```
+
+Omit `--live` for a PNG still, or pass `--denoiser auto` to run without DLSS.
+For a larger scene, run
+`python Geo.Python/python/examples/standalone/pathtrace_tidal_court.py`.
+It builds the pavilion with Camber CAD and uses a procedural 1 m checker
+material on a 2 km ground plane. Pass `--still tidal_court.png` for a still.
+`camber.render.render_cameras` accepts the same options and reuses
+the uploaded scene across named perspective shots. Use `RenderMaterial` for
+PBR material overrides and `RenderEnvironment` for sky or HDR lighting.
+Path tracing does not change `show()` or the OpenGL contact sheets, and it
+does not render sketch lines or selection overlays.
+
+#### Procedural materials (OptiX)
+
+With the `pathtracing` extra installed, search the vendored catalog and assign a
+recipe to any material with meaningful UV coordinates. The OpenGL viewer
+continues to use the material's plain `rgb` color.
+
+```python
+from camber.render import MaterialRecipe, RenderMaterial
+from camber.render.procedural import describe_material, list_materials
+
+print(list_materials(family="metal", query="copper"))
+print(describe_material("metal/copper"))
+materials = {
+    "roof": RenderMaterial(
+        "roof", rgb=(0.88, 0.51, 0.28),
+        recipe=MaterialRecipe("metal/copper", size=(512, 512), seed=41,
+                              parameters={"finish": "brushed"}),
+    ),
+}
+# Pass materials=materials to render_image(..., backend="pathtrace").
+```
+
+Room and ceiling Täfer from ordinary timber uses `panel/spruce`, `panel/pine`
+or `panel/larch`. `panel/white` is the whitish variant and `panel/brown` is the
+warmer brown variant. The same choice is the `tone` parameter: `natural`,
+`white` or `brown`. The default joint is a narrow V-groove. One texture tile
+holds `boards` boards across its width, so scale the mesh UVs to the intended
+board size. With the default eight boards, one UV unit is eight board widths.
+
+```python
+materials = {
+    "ceiling": RenderMaterial(
+        "ceiling", rgb=(0.84, 0.75, 0.58),
+        recipe=MaterialRecipe("panel/spruce", size=(512, 512), seed=7,
+                              parameters={"profile": "v_groove", "finish": "matte",
+                                          "boards": 8}),
+    ),
+}
+```
+
+`generate_maps(recipe)` returns raw Warp maps; `bake_material(recipe)` returns
+the packed maps and glTF material settings. `bake_layered_material(base, overlay)`
+can blend two recipes by noise, a supplied mask, or surface height. Single-recipe textures are cached on disk,
+keyed by recipe, size, seed, parameters, device, and baker revision. Subsequent
+launches load the maps without rebaking them. `CAMBER_MATERIAL_CACHE_DIR`
+overrides the cache location (`%LOCALAPPDATA%/cambercad/procedural-materials` on
+Windows and `$XDG_CACHE_HOME/cambercad/procedural-materials` on Linux, falling
+back to `~/.cache`). The first CUDA kernel compile can take a couple of minutes.
+
+Run `python Geo.Python/python/examples/standalone/pathtrace_halo_pavilion.py` for
+the live DLSS demo. Add `--interior` to start in the product exhibit,
+`--detail` for the notebook table, or `--still halo.png` to save a still.
+The exhibit's displays use generated RGB images via `RenderMaterial.emissive_image`.
 
 ## Assembly checks and inspection
 

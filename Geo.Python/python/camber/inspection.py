@@ -496,7 +496,7 @@ def _draw_annotations(viewer):
         label(f"{measurement.label}: {measurement.length:.6g} model units",
               (a[0]+b[0])/2+7, (a[1]+b[1])/2+8,
               anchor=((a[0]+b[0])/2, (a[1]+b[1])/2))
-        if inspection.show_components:
+        if getattr(inspection, "show_components", False):
             start = list(measurement.start)
             for index, (axis, tone) in enumerate(zip("XYZ", ((210, 45, 45, 255),
                                                                  (35, 150, 55, 255),

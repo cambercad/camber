@@ -18,6 +18,7 @@ from .geom import (
     tessellate_bezier,
     text_outlines,
     triangulate,
+    xy_footprint,
 )
 from .api import (
     BOOLEAN_SUBTRACT,
@@ -61,6 +62,7 @@ def show(obj, *, title="Camber", colors=None, checker=None, edges=True, points=T
 
 from .render import render_views, render_image, get_backend
 from .inspection import section, Section, Measurement
+from .floorplans import floor_plan, FloorPlan, DimensionStyle
 from . import modeling
 from .modeling import load_component
 from .scene_cache import cached_scene
@@ -69,10 +71,11 @@ __all__ = [
     "Part", "PartOperation", "AssemblyConstraint", "AssemblyConstraintDatum", "Sketch", "SketchCurve", "Solid", "Surface", "ProjectedSketch", "Frame", "Curve3D", "LoftOptions",
     "AssemblySolveResult", "MateResidual", "Interference", "Assembly", "AssemblyLeaf", "AssemblyOccurrence", "AssemblyPart", "AssemblyPointDatum", "AssemblyAxisDatum", "AssemblyPlaneDatum",
     "vec2", "vec3", "EntityName", "show", "render_views", "render_image", "get_backend", "frame_from_axis",
-    "section", "Section", "Measurement",
+    "section", "Section", "Measurement", "floor_plan", "FloorPlan", "DimensionStyle",
     "BOOLEAN_UNION", "BOOLEAN_SUBTRACT", "BOOLEAN_INTERSECT",
     "RayHit", "triangulate", "signed_area", "is_ccw", "point_in_polygon",
     "convex_hull", "tessellate_bezier", "text_outlines",
+    "xy_footprint",
     "set_progress_log", "progress_log_enabled",
     "modeling", "load_component", "cached_scene",
 ]

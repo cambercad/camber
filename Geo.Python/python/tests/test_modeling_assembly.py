@@ -236,7 +236,7 @@ class AssemblyWorkflowTests(_ModelFixture):
         w.viewer.window.set_visible(False)
         try:
             driver = GuiDriver(w.ui, w.viewer._draw_frame, capture=w.viewer.capture_image)
-            with patch("pyglet.window.dialog.FileSaveDialog") as factory:
+            with patch("camber.modeling.FileSaveDialog") as factory:
                 driver.click("File##tab", panel="Model")
                 driver.click("New assembly", panel="Model")
                 self.assertIsNone(w._pending_action)
@@ -250,7 +250,7 @@ class AssemblyWorkflowTests(_ModelFixture):
             self.assertFalse(w.model.path.exists())
             self.assertTrue(any(args[2] == "New model  ·  mm  ·  Experimental modeling"
                                 for kind, args, panel in w.ui._commands if kind == "text_align"))
-            with patch("pyglet.window.dialog.FileSaveDialog") as factory:
+            with patch("camber.modeling.FileSaveDialog") as factory:
                 driver.click("File##tab", panel="Model")
                 driver.click("New part", panel="Model")
                 self.assertIsNone(w._pending_action)
@@ -360,7 +360,7 @@ class AssemblyWorkflowTests(_ModelFixture):
         w.viewer.window.set_visible(False)
         try:
             w._select("assembly")
-            with patch("pyglet.window.dialog.FileOpenDialog") as factory:
+            with patch("camber.modeling.FileOpenDialog") as factory:
                 self.click(w,"Insert component")
                 factory.return_value.open.assert_called_once()
                 callback = factory.return_value.push_handlers.call_args.kwargs["on_dialog_open"]
@@ -503,7 +503,7 @@ class AssemblyWorkflowTests(_ModelFixture):
         w.viewer.window.set_visible(False)
         try:
             new_path = self.root/"empty_assembly.py"
-            with patch("pyglet.window.dialog.FileSaveDialog") as factory:
+            with patch("camber.modeling.FileSaveDialog") as factory:
                 w._run_action("new_assembly")
                 factory.return_value.push_handlers.call_args.kwargs["on_dialog_save"](str(new_path))
             self.assertEqual("Assembly",type(w.model.displayed).__name__)
@@ -512,11 +512,13 @@ class AssemblyWorkflowTests(_ModelFixture):
             history = len(w.model.undo_stack)
             selected = w.model.selected
             target = self.root/"copies"/"saved.py"
-            with patch("pyglet.window.dialog.FileSaveDialog") as factory:
+            with patch("camber.modeling.FileSaveDialog") as factory:
                 w._save_as_dialog()
                 callback = factory.return_value.push_handlers.call_args.kwargs["on_dialog_save"]
                 callback("")
                 self.assertEqual(new_path,w.model.path)
+                w._save_as_dialog()
+                callback = factory.return_value.push_handlers.call_args.kwargs["on_dialog_save"]
                 callback(str(target))
             self.assertTrue(target.exists(),w.status)
             self.assertFalse(w.model.dirty)

@@ -129,16 +129,9 @@ void main() {
 class _CoverageShape:
     """A batched analytical outline with one physical pixel of edge coverage."""
 
-    def __init__(self, center, extent, shape, color, batch, parent, *, direction=(1, 0), angles=(0, 2*math.pi), corner=(0, 0), fringe=1, primitive=None):
-        import pyglet
-        from pyglet.graphics import VertexLayout
-        from pyglet.enums import BlendFactor, GeometryMode
-        program = pyglet.graphics.api.get_cached_shader(
-            "gui_coverage", (_COVERAGE_VERTEX, "vertex"), (_COVERAGE_FRAGMENT, "fragment"),
-            vertex_layout=VertexLayout(colors="4Bn"))
-        group = pyglet.graphics.Group(parent=parent)
-        group.set_shader_program(program)
-        group.set_blend(BlendFactor.SRC_ALPHA, BlendFactor.ONE_MINUS_SRC_ALPHA)
+    def __init__(self, center, extent, shape, color, batch, group, *, direction=(1, 0), angles=(0, 2*math.pi), corner=(0, 0), fringe=1, primitive=None):
+        from pyglet import gl
+        program = group.program
         x, y = center
         dx, dy = direction
         w, h = (value + fringe for value in extent)
@@ -147,9 +140,9 @@ class _CoverageShape:
                      for value in (x + px*dx - py*dy, y + px*dy + py*dx)]
         rgba = tuple(color) if len(color) == 4 else (*color, 255)
         self._vertices = program.vertex_list(
-            6, GeometryMode.TRIANGLES, batch, group, position=positions, local_position=local,
-            geometry=tuple(shape)*6, primitive=(shape[3] if primitive is None else primitive,)*6,
-            angles=tuple(angles)*6, corner=tuple(corner)*6, colors=rgba*6)
+            6, gl.GL_TRIANGLES, batch, group, position=("f", positions), local_position=("f", local),
+            geometry=("f", tuple(shape)*6), primitive=("f", (shape[3] if primitive is None else primitive,)*6),
+            angles=("f", tuple(angles)*6), corner=("f", tuple(corner)*6), colors=("Bn", rgba*6))
 
     @property
     def color(self):
@@ -462,9 +455,7 @@ class UI:
 
     def __init__(self, window):
         from pyglet.window import key
-        from pyglet.window.camera import Camera2D
         self.window = window
-        self._camera = Camera2D(window)
         self.io = SimpleNamespace(DisplaySize=window.get_size(), MousePos=(-1, -1),
                                   MouseDelta=(0, 0), MouseWheel=0, MouseDown=[False]*3,
                                   MouseClicked=[False]*3, MouseReleased=[False]*3,
@@ -2337,7 +2328,15 @@ class UI:
             return self._measurements[identity]
         font = pyglet.font.load(name=self.font_name,size=font_size*72/96)
         lines = text.split("\n")
-        widths = [sum(g.advance+p.x_advance for g,p in zip(*font.get_glyphs(line))) for line in lines]
+        widths = []
+        for line in lines:
+            glyph_run = font.get_glyphs(line)
+            if isinstance(glyph_run, tuple):
+                glyphs, positions = glyph_run
+                widths.append(sum(g.advance+p.x_advance for g,p in zip(glyphs,positions)))
+            else:
+                # Older 2.1 releases return just the glyphs.
+                widths.append(sum(g.advance for g in glyph_run))
         width = max(widths,default=0)
         count = len(lines)
         if wrap_width > 0:
@@ -2822,7 +2821,8 @@ class UI:
         if any((self._colors, self._styles, self._widths, self._wrap)):
             raise RuntimeError("Finish GUI style, item-width and text-wrap scopes before rendering")
         import pyglet
-        from pyglet.graphics.api import gl
+        from pyglet import gl
+        from pyglet.math import Mat4
         if self._current is not None:
             self.End()
         ww, wh = self.window.get_size()
@@ -2835,19 +2835,39 @@ class UI:
             self._batch = pyglet.graphics.Batch()
         batch = self._batch
         if self._clip_class is None:
-            window = self.window
+            program = self.window.context.create_program(
+                (_COVERAGE_VERTEX, "vertex"), (_COVERAGE_FRAGMENT, "fragment"))
+
+            class CoverageGroup(pyglet.graphics.ShaderGroup):
+                def set_state(self):
+                    super().set_state()
+                    gl.glEnable(gl.GL_BLEND)
+                    gl.glBlendFunc(gl.GL_SRC_ALPHA, gl.GL_ONE_MINUS_SRC_ALPHA)
+
+                def unset_state(self):
+                    gl.glDisable(gl.GL_BLEND)
+                    super().unset_state()
+
             class ClipGroup(pyglet.graphics.Group):
-                def __init__(self, order, rect):
+                def __init__(self, order, box):
                     super().__init__(order=order)
-                    self.rect = rect
-                    sx,sy = (a/max(1,b) for a,b in zip(window.get_framebuffer_size(),window.get_size()))
-                    x,y,w,h = rect
-                    self.set_scissor(pyglet.graphics.Viewport(round(x*sx), round((window.height-y-h)*sy),
-                                                              max(0,round(w*sx)), max(0,round(h*sy))))
+                    self.box = box
+
+                def coverage_group(self):
+                    return CoverageGroup(program, parent=self)
+
+                def set_state(self):
+                    gl.glEnable(gl.GL_SCISSOR_TEST)
+                    gl.glScissor(*self.box)
+
+                def unset_state(self):
+                    gl.glDisable(gl.GL_SCISSOR_TEST)
+
                 def __eq__(group, other):
-                    return type(group) is type(other) and group.order == other.order and group.rect == other.rect
+                    return type(group) is type(other) and group.order == other.order and group.box == other.box
+
                 def __hash__(group):
-                    return hash((type(group), group.order, group.rect))
+                    return hash((type(group), group.order, group.box))
             self._clip_class = ClipGroup
         ClipGroup = self._clip_class
         segment = None
@@ -2883,11 +2903,14 @@ class UI:
             else:
                 segment = None
                 order = 4*i
-            signature = (kind,args,clip,order,self.window.height)
+            signature = (kind,args,clip,order,wh,sx,sy)
             key = (order,clip)
             group = groups.get(key)
             if group is None:
-                group = groups[key] = ClipGroup(order,clip)
+                x,y,w,h = clip
+                left, right = round(x*sx), round((x+w)*sx)
+                bottom, top = round((wh-y-h)*sy), round((wh-y)*sy)
+                group = groups[key] = ClipGroup(order,(left,bottom,max(0,right-left),max(0,top-bottom)))
             if kind == "editor":
                 if i < len(self._cache) and self._cache[i][0] == signature:
                     continue
@@ -2927,35 +2950,36 @@ class UI:
                 if self._cache[i][1] is not None:
                     self._cache[i][1].delete()
             a = args
+            coverage = None if kind in ("text", "text_align") else group.coverage_group()
             if kind == "rect":
                 (x,y),(u,v),color = a
                 half = (max(0,u-x)/2,max(0,v-y)/2)
                 obj = _CoverageShape(((x+u)/2,self.window.height-(y+v)/2),half,
-                                     (*half,0,0),color,batch,group,fringe=1/min(sx,sy))
+                                     (*half,0,0),color,batch,coverage,fringe=1/min(sx,sy))
             elif kind == "rrect":
                 (x,y),(u,v),radius,color = a
                 width, height = max(0,u-x), max(0,v-y)
                 radius = min(radius,width/2,height/2)
                 obj = _CoverageShape(((x+u)/2,self.window.height-(y+v)/2),(width/2,height/2),
-                                     (width/2,height/2,radius,0),color,batch,group,fringe=1/min(sx,sy))
+                                     (width/2,height/2,radius,0),color,batch,coverage,fringe=1/min(sx,sy))
             elif kind == "line":
                 (x,y),(u,v),color,th = a
                 dx,dy = u-x,y-v
                 length = math.hypot(dx,dy)
                 direction = (dx/length,dy/length) if length else (1,0)
                 obj = _CoverageShape(((x+u)/2,self.window.height-(y+v)/2), (length/2,th/2),
-                                     (length/2,th/2,0,0),color,batch,group,direction=direction,
+                                     (length/2,th/2,0,0),color,batch,coverage,direction=direction,
                                      fringe=1/min(sx,sy))
             elif kind in ("circle","arc"):
                 (x,y),r,color = a[:3]
                 half = 0 if kind == "circle" else a[3]/2
                 obj = _CoverageShape((x,self.window.height-y), (r+half,r+half),
-                                     (r,r,half,1 if kind == "circle" else 2),color,batch,group,
+                                     (r,r,half,1 if kind == "circle" else 2),color,batch,coverage,
                                      fringe=1/min(sx,sy))
             elif kind == "ellipse_arc":
                 (x,y),(rx,ry),start,sweep,color,th = a
                 obj = _CoverageShape((x,self.window.height-y), (rx+th/2,ry+th/2),
-                                     (rx,ry,th/2,2),color,batch,group,
+                                     (rx,ry,th/2,2),color,batch,coverage,
                                      angles=(-start,-sweep),fringe=1/min(sx,sy))
             elif kind in ("triangle", "quad"):
                 points, color = a[:-1], a[-1]
@@ -2964,7 +2988,7 @@ class UI:
                 extent = ((max(xs)-min(xs))/2,(max(ys)-min(ys))/2)
                 local = tuple((x-cx,cy-y) for x,y in points)
                 obj = _CoverageShape((cx,self.window.height-cy),extent,(*local[1],*local[2]),
-                                     color,batch,group,angles=local[0],primitive=3 if kind == "triangle" else 4,
+                                     color,batch,coverage,angles=local[0],primitive=3 if kind == "triangle" else 4,
                                      corner=local[3] if kind == "quad" else (0,0),fringe=1/min(sx,sy))
             elif kind in ("text", "text_align"):
                 (x,y),color,text,size = a[:4]
@@ -3011,10 +3035,20 @@ class UI:
         enabled = gl.glIsEnabled(gl.GL_SCISSOR_TEST)
         scissor = (gl.GLint*4)()
         gl.glGetIntegerv(gl.GL_SCISSOR_BOX,scissor)
+        projection, view = self.window.projection, self.window.view
+        ui_projection = Mat4.orthogonal_projection(0,max(1,ww),0,max(1,wh),-8192,8192)
+        ui_view = Mat4()
         try:
-            with batch.draw_with_options() as options:
-                options.camera = self._camera
+            if projection != ui_projection:
+                self.window.projection = ui_projection
+            if view != ui_view:
+                self.window.view = ui_view
+            batch.draw()
         finally:
+            if projection != ui_projection:
+                self.window.projection = projection
+            if view != ui_view:
+                self.window.view = view
             gl.glScissor(*scissor)
             (gl.glEnable if enabled else gl.glDisable)(gl.GL_SCISSOR_TEST)
         if self.io.MouseReleased[0]:

@@ -41,7 +41,7 @@ pip install cambercad
 
 The kernel requires `cffi`, which pip installs automatically. For the OpenGL
 viewer, interactive sketching, or image rendering, install the `view` extra
-(`pyglet>=3.0.dev11,<4` and `numpy`). These features need a working OpenGL context.
+(`pyglet>=2.1,<3` and `numpy`). These features need a working OpenGL context.
 
 ```text
 pip install "cambercad[view]"
@@ -53,6 +53,17 @@ import camber
 
 See the [Python guide](Geo.Python/README.md)
 for examples, viewer controls, and the experimental modeling workspace.
+
+For headless NVIDIA OptiX stills, install the optional extra in a Python 3.12+
+environment on Windows x64 or Linux x86-64 with a supported NVIDIA GPU and driver:
+
+```text
+pip install "cambercad[pathtracing]"
+```
+
+Use `render_image(..., backend="pathtrace", samples=32)`. The default renderer
+and interactive viewer are unchanged. Install `cambercad[view,pathtracing]`
+for both features. See the [path tracing example](Geo.Python/README.md#path-traced-stills).
 
 ## Tests
 
@@ -69,6 +80,8 @@ From the repo root, after a local wheel is installed in `.venv` (or `Geo.Python/
 The scripts run the C# solution tests and Python `unittest` against the
 checkout's Python code and the wheel's native library. Install the `view`
 extra for viewer tests; OpenGL integration tests also require `CAMBER_TEST_GL=1`.
+To include the OptiX GPU smoke test, install the `pathtracing` extra and set
+`CAMBER_TEST_OPTIX=1`.
 For C# only: `dotnet test GeoTests/GeoTests.csproj -c Release`.
 See the [C# test guide](GeoTests/README.md) for details.
 

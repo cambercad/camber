@@ -25,19 +25,26 @@ class RenderBackend(Protocol):
 
 
 def list_backends() -> list[str]:
-    """Return accepted backend names, including the ``auto`` alias."""
-    return ["gl", "auto"]
+    """Return accepted names; optional backends may require extra dependencies."""
+    return ["gl", "auto", "pathtrace"]
 
 
 def get_backend(name: str = "gl", **kwargs) -> RenderBackend:
-    """Construct the OpenGL still renderer (``auto`` is an alias for ``gl``).
+    """Construct a still renderer. ``auto`` remains an alias for ``gl``.
 
-    Options are ``size=(width, height)`` in pixels, ``checker``, and
-    ``show_overlays``. Close the returned renderer after use.
+    OpenGL accepts ``checker`` and ``show_overlays``. ``pathtrace`` accepts
+    ``samples``, ``max_bounces``, ``denoiser``, and ``dlss_quality``; install
+    ``cambercad[pathtracing]``.
+    Both accept ``size=(width, height)``. Close the renderer after use.
     """
     key = (name or "gl").lower().strip()
     if key not in list_backends():
         raise ValueError(f"unknown render backend {name!r}; choose from {list_backends()}")
+
+    if key == "pathtrace":
+        from .optix_backend import OptixBackend
+
+        return OptixBackend(**kwargs)
 
     from .gl_backend import GLBackend
 

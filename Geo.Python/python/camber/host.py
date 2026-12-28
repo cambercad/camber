@@ -81,10 +81,9 @@ class Viewer(object):
         self._np = np
         self._ui = None
         self._ui_letters = set()
-        from pyglet.graphics.api import gl
-        from pyglet.enums import GeometryMode
+        from pyglet import gl
         self._gl = gl
-        self._triangles = GeometryMode.TRIANGLES
+        self._triangles = gl.GL_TRIANGLES
         w, h = size or (_g._WINDOW_W, _g._WINDOW_H)
         try:
             screen = pyglet.display.get_display().get_default_screen()
@@ -97,8 +96,7 @@ class Viewer(object):
         for samples in (4, 0):
             for major, minor in ((4, 0), (3, 3)):
                 try:
-                    config = pyglet.config.Config()
-                    config.opengl = pyglet.config.OpenGLUserConfig(
+                    config = gl.Config(
                         double_buffer=True,
                         depth_size=24,
                         stencil_size=8,
@@ -118,12 +116,7 @@ class Viewer(object):
             window = create_window(w, h, title, resizable=True, visible=visible,
                                    style="borderless" if borderless else None)
         self.window = window
-        self._render_viewport = pyglet.graphics.Viewport(0, 0, w, h)
-        self._render_clip = pyglet.graphics.Viewport(0, 0, w, h)
         self._scene_clipping = False
-        self._target_group = pyglet.graphics.Group()
-        self._target_group.set_viewport(self._render_viewport)
-        self._target_group.set_scissor(self._render_clip)
         self._program_groups = {}
         self._closed = False
         self._solid = None
@@ -153,11 +146,11 @@ class Viewer(object):
             self._depth_copy_prog = self._compile(_g._BLIT_VERT, _g._DEPTH_COPY_FRAG)
             quad = (-1.0, -1.0, 0.0, 3.0, -1.0, 0.0, -1.0, 3.0, 0.0)
             self._blit_vl = self._blit_prog.vertex_list(
-                3, self._triangles, group=self._program_groups[self._blit_prog], in_pos=quad)
+                3, self._triangles, group=self._program_groups[self._blit_prog], in_pos=("f", quad))
             self._resolve_vl = self._resolve_prog.vertex_list(
-                3, self._triangles, group=self._program_groups[self._resolve_prog], in_pos=quad)
+                3, self._triangles, group=self._program_groups[self._resolve_prog], in_pos=("f", quad))
             self._depth_copy_vl = self._depth_copy_prog.vertex_list(
-                3, self._triangles, group=self._program_groups[self._depth_copy_prog], in_pos=quad)
+                3, self._triangles, group=self._program_groups[self._depth_copy_prog], in_pos=("f", quad))
             self.camera = _g.Camera()
             from .view_cube import ViewCube
             self._view_cube = ViewCube()
@@ -210,8 +203,8 @@ class Viewer(object):
 
     def _compile(self, vert, frag):
         shader = self._pyglet.graphics.shader
-        program = shader.ShaderProgram(shader.Shader(vert, "vertex"), shader.Shader(frag, "fragment"), vertex_layout=None)
-        self._program_groups[program] = self._pyglet.graphics.ShaderGroup(program, parent=self._target_group)
+        program = shader.ShaderProgram(shader.Shader(vert, "vertex"), shader.Shader(frag, "fragment"))
+        self._program_groups[program] = self._pyglet.graphics.ShaderGroup(program)
         return program
 
     def _flat(self, array):
@@ -224,19 +217,17 @@ class Viewer(object):
         return self._np.repeat(self._np.asarray([rgb], dtype="f4"), n, axis=0)
 
     def _indexed(self, prog, nvert, indices, batch=None, **attrs):
-        gl = self._gl
         data = {}
         for name, array in attrs.items():
-            data[name] = self._flat(array)
+            data[name] = ("f", self._flat(array))
         idx = self._np.asarray(indices, dtype="i4").ravel()
         return prog.vertex_list_indexed(
             int(nvert), self._triangles, idx, batch=batch or self._batch, group=self._program_groups[prog], **data)
 
     def _array(self, prog, nvert, **attrs):
-        gl = self._gl
         data = {}
         for name, array in attrs.items():
-            data[name] = self._flat(array)
+            data[name] = ("f", self._flat(array))
         return prog.vertex_list(int(nvert), self._triangles, batch=self._batch, group=self._program_groups[prog], **data)
 
     def _delete(self, vl):
@@ -256,46 +247,39 @@ class Viewer(object):
             return
         if not ranges:
             return
-        domain = vl.domain
-        original = domain.draw_subset
-        def draw_subset(mode, vertex_list):
-            self._draw_ranges(vertex_list, mode, ranges)
-        domain.draw_subset = draw_subset
-        try:
-            vl.draw(self._triangles)
-        finally:
-            domain.draw_subset = original
+        self._draw_ranges(vl, self._triangles, ranges)
 
     def _draw_ranges(self, vl, mode, ranges):
         """Draw index or vertex spans of one already-uploaded buffer."""
-        from pyglet.graphics.api.gl import GLsizei, GLint, GLintptr, GLvoid
-        import ctypes
-        from pyglet.graphics.api.gl.enums import geometry_map
+        gl = self._gl
         domain = vl.domain
-        ctx = domain._context
-        gl_mode = geometry_map[mode]
+        # Match pyglet's draw_subset setup, but submit only the visible ranges.
+        domain.vao.bind()
+        for buffer, _ in domain.buffer_attributes:
+            buffer.commit()
         count = len(ranges)
         if hasattr(vl, "index_count"):
-            stream = domain.index_stream
-            element = stream.index_element_size
+            domain.index_buffer.commit()
+            element = domain.index_element_size
             base = vl.index_start
+            pointer = domain.index_buffer.ptr or 0
             if count == 1:
                 start, size = ranges[0]
-                ctx.glDrawElements(gl_mode, int(size), stream.gl_type, (base + int(start)) * element)
+                gl.glDrawElements(mode, int(size), domain.index_gl_type, pointer + (base + int(start)) * element)
                 return
-            offsets = [(base + int(start)) * element for start, _ in ranges]
-            sizes = (GLsizei * count)(*(int(size) for _, size in ranges))
-            pointers = (ctypes.POINTER(GLvoid) * count)(*(GLintptr * count)(*offsets))
-            ctx.glMultiDrawElements(gl_mode, sizes, stream.gl_type, pointers, count)
+            offsets = (gl.GLintptr * count)(*(pointer + (base + int(start)) * element for start, _ in ranges))
+            sizes = (gl.GLsizei * count)(*(int(size) for _, size in ranges))
+            pointers = ctypes.cast(offsets, ctypes.POINTER(ctypes.POINTER(gl.GLvoid)))
+            gl.glMultiDrawElements(mode, sizes, domain.index_gl_type, pointers, count)
             return
         base = vl.start
         if count == 1:
             start, size = ranges[0]
-            ctx.glDrawArrays(gl_mode, base + int(start), int(size))
+            gl.glDrawArrays(mode, base + int(start), int(size))
             return
-        firsts = (GLint * count)(*(base + int(start) for start, _ in ranges))
-        sizes = (GLsizei * count)(*(int(size) for _, size in ranges))
-        ctx.glMultiDrawArrays(gl_mode, firsts, sizes, count)
+        firsts = (gl.GLint * count)(*(base + int(start) for start, _ in ranges))
+        sizes = (gl.GLsizei * count)(*(int(size) for _, size in ranges))
+        gl.glMultiDrawArrays(mode, firsts, sizes, count)
 
     def _span_payload(self, part, kind):
         """Visible draw spans. None keeps the single full-buffer draw."""
@@ -550,12 +534,9 @@ class Viewer(object):
         return (pos[0] - press[0]) ** 2 + (pos[1] - press[1]) ** 2 > 25.0
 
     def _set_render_viewport(self, x, y, width, height):
-        self._render_viewport.set(x, y, width, height)
         self._gl.glViewport(x, y, width, height)
         if self._scene_clipping:
             self._clip_scene_viewport(width, height)
-        else:
-            self._render_clip.set(x, y, width, height)
 
     def _sync_size(self):
         w, h = self.window.get_size()
@@ -1805,7 +1786,6 @@ class Viewer(object):
         left, right = math.floor(x*sx), math.ceil((x+w)*sx)
         bottom, top = math.floor((self.camera.height-y-h)*sy), math.ceil((self.camera.height-y)*sy)
         area = left, bottom, max(0, right-left), max(0, top-bottom)
-        self._render_clip.set(*area)
         self._gl.glScissor(*area)
         self._gl.glEnable(self._gl.GL_SCISSOR_TEST)
 

@@ -19,6 +19,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="Clipper2" Version="2.0.0" />
     <PackageReference Include="DotWrap" Version="0.3.0" />
     <ProjectReference Include="..\Geo\Geo.csproj" />
     <ProjectReference Include="..\GeoMeta\GeoMeta.csproj" />

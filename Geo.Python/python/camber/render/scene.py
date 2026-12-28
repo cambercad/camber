@@ -9,6 +9,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Iterable, Mapping, Sequence
 
+from .procedural import MaterialRecipe
+
 if TYPE_CHECKING:
     import numpy as np
 
@@ -19,6 +21,8 @@ class RenderMaterial:
 
     RGB channels are in [0, 1]. The built-in OpenGL backend uses ``rgb`` for
     color; it does not simulate material transmission or refraction.
+    For OptiX, ``emissive_image`` accepts a top-down sRGB uint8 RGB(A) array
+    whose colors are multiplied by ``emissive`` on a mesh with UVs.
     """
 
     name: str
@@ -29,6 +33,11 @@ class RenderMaterial:
     ior: float = 1.45
     emissive: tuple[float, float, float] = (0.0, 0.0, 0.0)
     note: str = ""
+    checker_tiles: tuple[float, float] = (0.0, 0.0)  # OptiX tile count per unit of UV
+    checker_scale: float = 0.75  # Linear-light multiplier for alternating tiles
+    recipe: MaterialRecipe | None = None  # Optional textured material for OptiX
+    texture_tint: tuple[float, float, float] = (1.0, 1.0, 1.0)  # Linear RGB gain on baked albedo
+    emissive_image: np.ndarray | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass
@@ -61,6 +70,18 @@ class RenderEnvironment:
     hdr_path: str | None = None
     hdr_scaling: float = 1.0
     ground_color: tuple[float, float, float] = (0.4, 0.4, 0.4)
+    horizon_blur: float = 1.0
+    red_blue_shift: float = 0.0
+
+
+@dataclass
+class RenderSphereLight:
+    """Analytic area light; position and radius use the scene's model units."""
+
+    position: tuple[float, float, float]
+    radius: float
+    color: tuple[float, float, float] = (1.0, 1.0, 1.0)  # Linear RGB
+    intensity: float = 1.0
 
 
 @dataclass
@@ -73,6 +94,7 @@ class RenderScene:
     environment: RenderEnvironment = field(default_factory=RenderEnvironment)
     unit_scale: float = 0.001  # millimetres -> metres by default
     up_axis: str = "z"
+    lights: list[RenderSphereLight] = field(default_factory=list)
 
     def material(self, name: str) -> RenderMaterial:
         """Return the named material, or a neutral material if it is absent."""
@@ -114,6 +136,9 @@ def _material_from_mapping(name: str, materials: Mapping | None, rgb) -> RenderM
         return src
     rgb_src = _field(src, "rgb", rgb) or rgb
     emissive = _field(src, "emissive", (0.0, 0.0, 0.0)) or (0.0, 0.0, 0.0)
+    recipe = _field(src, "recipe", None)
+    if isinstance(recipe, Mapping):
+        recipe = MaterialRecipe(**recipe)
     return RenderMaterial(
         name=name,
         rgb=tuple(float(c) for c in rgb_src[:3]),
@@ -123,6 +148,11 @@ def _material_from_mapping(name: str, materials: Mapping | None, rgb) -> RenderM
         ior=float(_field(src, "ior", 1.45)),
         emissive=tuple(float(c) for c in emissive),
         note=str(_field(src, "note", "") or ""),
+        checker_tiles=tuple(float(c) for c in _field(src, "checker_tiles", (0.0, 0.0))),
+        checker_scale=float(_field(src, "checker_scale", 0.75)),
+        recipe=recipe,
+        texture_tint=tuple(float(c) for c in _field(src, "texture_tint", (1.0, 1.0, 1.0))),
+        emissive_image=_field(src, "emissive_image", None),
     )
 
 

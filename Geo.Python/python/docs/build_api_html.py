@@ -33,6 +33,7 @@ SECTIONS = [
     ("Core", ["Part", "PartOperation", "Sketch", "SketchCurve", "Solid", "Surface", "ProjectedSketch"]),
     ("Types", ["EntityName"]),
     ("Inspection", ["Section", "Measurement", "Interference", "section"]),
+    ("Floor plans", ["FloorPlan", "DimensionStyle", "floor_plan"]),
     ("Pose", ["Frame", "Curve3D", "LoftOptions", "frame_from_axis"]),
     ("Assembly", [
         "Assembly", "AssemblyLeaf", "AssemblyOccurrence", "AssemblyPart", "AssemblyPointDatum",
@@ -42,7 +43,7 @@ SECTIONS = [
     ("Vectors", ["vec2", "vec3"]),
     ("Geom", [
         "RayHit", "triangulate", "signed_area", "is_ccw", "point_in_polygon",
-        "convex_hull", "tessellate_bezier", "text_outlines",
+        "convex_hull", "tessellate_bezier", "text_outlines", "xy_footprint",
     ]),
     ("Viewer", ["show", "render_views", "render_image", "get_backend", "cached_scene"]),
     ("Modeling workspace", ["modeling", "load_component"]),
@@ -68,6 +69,7 @@ FACTORY_HEAD = {
     "Solid": "Solid  # Sketch.extrude / Part.union / Part.subtract",
     "Surface": "Surface  # Part.loft_surface / open mesh import",
     "Section": "Section  # section(obj, plane=\"XY\", offset=0)",
+    "FloorPlan": "FloorPlan  # floor_plan(obj, elevation=...)",
     "SketchCurve": "SketchCurve  # Sketch.add_line / add_circle / add_arc",
     "ProjectedSketch": "ProjectedSketch  # Sketch.project_onto",
     "Curve3D": "Curve3D  # Curve3D.line / arc / circle / helix / spiral / Hermite / sampled / torus_knot",

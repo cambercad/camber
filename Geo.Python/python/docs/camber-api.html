@@ -129,6 +129,11 @@ li span { display: block; color: var(--mute); font-size: 13px; margin-top: 2px; 
 <a class="nav-symbol" data-target="Interference" href="#Interference">Interference</a>
 <a class="nav-symbol" data-target="section" href="#section">section</a>
 </div>
+<div class="nav-group" data-section="floor-plans"><a class="nav-section" href="#floor-plans">Floor plans</a>
+<a class="nav-symbol" data-target="FloorPlan" href="#FloorPlan">FloorPlan</a>
+<a class="nav-symbol" data-target="DimensionStyle" href="#DimensionStyle">DimensionStyle</a>
+<a class="nav-symbol" data-target="floor_plan" href="#floor_plan">floor_plan</a>
+</div>
 <div class="nav-group" data-section="pose"><a class="nav-section" href="#pose">Pose</a>
 <a class="nav-symbol" data-target="Frame" href="#Frame">Frame</a>
 <a class="nav-symbol" data-target="Curve3D" href="#Curve3D">Curve3D</a>
@@ -504,6 +509,28 @@ li span { display: block; color: var(--mute); font-size: 13px; margin-top: 2px; 
 <article class="sym" id="section" data-search="section function section(obj, plane=&#x27;xy&#x27;, *, offset=0) return a capped snapshot retaining plane-local z &lt;= 0."><div class="k">function</div><h3><code>section(obj, plane=&#x27;XY&#x27;, *, offset=0)</code></h3><p>Return a capped snapshot retaining plane-local Z &lt;= 0.</p>
 </article>
 </section>
+<section id="floor-plans"><h2>Floor plans</h2>
+<article class="sym" id="FloorPlan" data-search="floorplan class floorplan  # floor_plan(obj, elevation=...) snapshot of an xy cut with editable, non-driving drawing annotations."><div class="k">class</div><h3><code>FloorPlan  # floor_plan(obj, elevation=...)</code></h3><p>Snapshot of an XY cut with editable, non-driving drawing annotations.</p>
+<h4>Other</h4><ul>
+<li data-search="floorplan.add_dimension floorplan.add_dimension(start, end, *, axis, at, text=none, style=none) other dimension the x or y separation between two model-space xy points."><code>FloorPlan.add_dimension(start, end, *, axis, at, text=None, style=None)</code> <span>Dimension the X or Y separation between two model-space XY points.</span></li>
+<li data-search="floorplan.add_door floorplan.add_door(hinge, closed_tip, *, swing=90) other draw a leaf and swing symbol, with positive rotation ccw in world xy."><code>FloorPlan.add_door(hinge, closed_tip, *, swing=90)</code> <span>Draw a leaf and swing symbol, with positive rotation CCW in world XY.</span></li>
+<li data-search="floorplan.add_label floorplan.add_label(at, text, *, size=2.5, align=&#x27;middle&#x27;, bold=false) other add unrotated text. ``size`` is the printed text height in mm."><code>FloorPlan.add_label(at, text, *, size=2.5, align=&#x27;middle&#x27;, bold=False)</code> <span>Add unrotated text. ``size`` is the printed text height in mm.</span></li>
+<li data-search="floorplan.add_path floorplan.add_path(points, *, closed=false, style=&#x27;line&#x27;) other add xy linework. styles: line, context, hidden, glazing."><code>FloorPlan.add_path(points, *, closed=False, style=&#x27;line&#x27;)</code> <span>Add XY linework. Styles: line, context, hidden, glazing.</span></li>
+<li data-search="floorplan.save_svg floorplan.save_svg(path, *, scale=100, mm_per_unit=1, title=&#x27;floor plan&#x27;, bounds=none, dimension_style=none, show_doors=true, show_dimensions=true) other write svg and return its path. e.g. scale=100 prints at 1:100."><code>FloorPlan.save_svg(path, *, scale=100, mm_per_unit=1, title=&#x27;Floor plan&#x27;, bounds=None, dimension_style=None, show_doors=True, show_dimensions=True)</code> <span>Write SVG and return its Path. E.g. scale=100 prints at 1:100.</span></li>
+</ul>
+<h4>Properties</h4><ul>
+<li data-search="floorplan.elevation floorplan.elevation properties "><code>FloorPlan.elevation</code></li>
+<li data-search="floorplan.regions floorplan.regions properties "><code>FloorPlan.regions</code></li>
+</ul>
+</article>
+<article class="sym" id="DimensionStyle" data-search="dimensionstyle class dimensionstyle(marker: str=&#x27;tick&#x27;, text_position: str=&#x27;above&#x27;, text_size: float=1.9, precision: int | none=none, decimal_separator: str=&#x27;.&#x27;, prefix: str=&#x27;&#x27;, suffix: str=&#x27;&#x27;) -&gt; none dimension appearance in paper millimetres, independent of model scale."><div class="k">class</div><h3><code>DimensionStyle(marker: str=&#x27;tick&#x27;, text_position: str=&#x27;above&#x27;, text_size: float=1.9, precision: int | None=None, decimal_separator: str=&#x27;.&#x27;, prefix: str=&#x27;&#x27;, suffix: str=&#x27;&#x27;) -&gt; None</code></h3><p>Dimension appearance in paper millimetres, independent of model scale.</p>
+<h4>Other</h4><ul>
+<li data-search="dimensionstyle.format_value dimensionstyle.format_value(distance: float) -&gt; str other format a distance in model units without changing its value."><code>DimensionStyle.format_value(distance: float) -&gt; str</code> <span>Format a distance in model units without changing its value.</span></li>
+</ul>
+</article>
+<article class="sym" id="floor_plan" data-search="floor_plan function floor_plan(obj, *, elevation) slice a solid, assembly in its current pose, or iterable of solids in xy."><div class="k">function</div><h3><code>floor_plan(obj, *, elevation)</code></h3><p>Slice a Solid, Assembly in its current pose, or iterable of solids in XY.</p>
+</article>
+</section>
 <section id="pose"><h2>Pose</h2>
 <article class="sym" id="Frame" data-search="frame class frame(origin: point3like | none=none, *, x: point3like | none=none, y: point3like | none=none, z: point3like | none=none) -&gt; none world pose: origin + right-handed orthonormal axes (geoapi coordinatesystem)."><div class="k">class</div><h3><code>Frame(origin: Point3Like | None=None, *, x: Point3Like | None=None, y: Point3Like | None=None, z: Point3Like | None=None) -&gt; None</code></h3><p>World pose: origin + right-handed orthonormal axes (GeoAPI CoordinateSystem).</p>
 <h4>Other</h4><ul>
@@ -676,9 +703,9 @@ li span { display: block; color: var(--mute); font-size: 13px; margin-top: 2px; 
 </article>
 <article class="sym" id="render_views" data-search="render_views function render_views(obj, path, *, views=none, tile_size=(1600, 1200), columns=3, colors=none, individual=false, checker=false, backend=&#x27;gl&#x27;) save an orthographic contact sheet and return its path; ``individual=true`` also saves each view."><div class="k">function</div><h3><code>render_views(obj, path, *, views=None, tile_size=(1600, 1200), columns=3, colors=None, individual=False, checker=False, backend=&#x27;gl&#x27;)</code></h3><p>Save an orthographic contact sheet and return its path; ``individual=True`` also saves each view.</p>
 </article>
-<article class="sym" id="render_image" data-search="render_image function render_image(obj, path, camera, *, backend=&#x27;gl&#x27;, size=(1280, 720), colors=none, materials=none, skip_transmission=false, environment=none) render a perspective png from a camera or shot mapping and return its path."><div class="k">function</div><h3><code>render_image(obj, path, camera, *, backend=&#x27;gl&#x27;, size=(1280, 720), colors=None, materials=None, skip_transmission=False, environment=None)</code></h3><p>Render a perspective PNG from a camera or shot mapping and return its path.</p>
+<article class="sym" id="render_image" data-search="render_image function render_image(obj, path, camera, *, backend=&#x27;gl&#x27;, size=(1280, 720), colors=none, materials=none, skip_transmission=false, environment=none, **backend_options) render a perspective png from a camera or shot mapping and return its path."><div class="k">function</div><h3><code>render_image(obj, path, camera, *, backend=&#x27;gl&#x27;, size=(1280, 720), colors=None, materials=None, skip_transmission=False, environment=None, **backend_options)</code></h3><p>Render a perspective PNG from a camera or shot mapping and return its path.</p>
 </article>
-<article class="sym" id="get_backend" data-search="get_backend function get_backend(name: str=&#x27;gl&#x27;, **kwargs) -&gt; renderbackend construct the opengl still renderer (``auto`` is an alias for ``gl``)."><div class="k">function</div><h3><code>get_backend(name: str=&#x27;gl&#x27;, **kwargs) -&gt; RenderBackend</code></h3><p>Construct the OpenGL still renderer (``auto`` is an alias for ``gl``).</p>
+<article class="sym" id="get_backend" data-search="get_backend function get_backend(name: str=&#x27;gl&#x27;, **kwargs) -&gt; renderbackend construct a still renderer. ``auto`` remains an alias for ``gl``."><div class="k">function</div><h3><code>get_backend(name: str=&#x27;gl&#x27;, **kwargs) -&gt; RenderBackend</code></h3><p>Construct a still renderer. ``auto`` remains an alias for ``gl``.</p>
 </article>
 <article class="sym" id="cached_scene" data-search="cached_scene function cached_scene(build: callable[[], camber.api.part | camber.api.solid | camber.api.assembly], *, sources: sequence[str | os.pathlike], params=none, cache_dir: str | os.pathlike | none=none, refresh: bool=false) -&gt; displayscene return a display-only scene, skipping ``build`` on a valid cache hit."><div class="k">function</div><h3><code>cached_scene(build: Callable[[], camber.api.Part | camber.api.Solid | camber.api.Assembly], *, sources: Sequence[str | os.PathLike], params=None, cache_dir: str | os.PathLike | None=None, refresh: bool=False) -&gt; DisplayScene</code></h3><p>Return a display-only scene, skipping ``build`` on a valid cache hit.</p>
 </article>
@@ -709,9 +736,9 @@ li span { display: block; color: var(--mute); font-size: 13px; margin-top: 2px; 
 <section id="render-tools"><h2>Render tools</h2>
 <article class="sym" id="render-VIEWS" data-search="render.views const render.views preset view names and their (direction, up) vectors for render_views."><div class="k">const</div><h3><code>render.VIEWS</code></h3><p>Preset view names and their (direction, up) vectors for render_views.</p>
 </article>
-<article class="sym" id="render-render_cameras" data-search="render.render_cameras function render.render_cameras(obj, path, shots, *, backend=&#x27;gl&#x27;, size=(1400, 933), colors=none, materials=none, skip_transmission=false, environment=none, far=none) render named perspective shots to ``&lt;stem&gt;_&lt;label&gt;.png``."><div class="k">function</div><h3><code>render.render_cameras(obj, path, shots, *, backend=&#x27;gl&#x27;, size=(1400, 933), colors=None, materials=None, skip_transmission=False, environment=None, far=None)</code></h3><p>Render named perspective shots to ``&lt;stem&gt;_&lt;label&gt;.png``.</p>
+<article class="sym" id="render-render_cameras" data-search="render.render_cameras function render.render_cameras(obj, path, shots, *, backend=&#x27;gl&#x27;, size=(1400, 933), colors=none, materials=none, skip_transmission=false, environment=none, far=none, **backend_options) render named perspective shots to ``&lt;stem&gt;_&lt;label&gt;.png``."><div class="k">function</div><h3><code>render.render_cameras(obj, path, shots, *, backend=&#x27;gl&#x27;, size=(1400, 933), colors=None, materials=None, skip_transmission=False, environment=None, far=None, **backend_options)</code></h3><p>Render named perspective shots to ``&lt;stem&gt;_&lt;label&gt;.png``.</p>
 </article>
-<article class="sym" id="render-list_backends" data-search="render.list_backends function render.list_backends() -&gt; list[str] return accepted backend names, including the ``auto`` alias."><div class="k">function</div><h3><code>render.list_backends() -&gt; list[str]</code></h3><p>Return accepted backend names, including the ``auto`` alias.</p>
+<article class="sym" id="render-list_backends" data-search="render.list_backends function render.list_backends() -&gt; list[str] return accepted names; optional backends may require extra dependencies."><div class="k">function</div><h3><code>render.list_backends() -&gt; list[str]</code></h3><p>Return accepted names; optional backends may require extra dependencies.</p>
 </article>
 <article class="sym" id="render-RenderCamera" data-search="render.rendercamera class render.rendercamera(eye: tuple[float, float, float], target: tuple[float, float, float], up: tuple[float, float, float]=(0.0, 0.0, 1.0), fov_deg: float=45.0, near: float | none=none, far: float | none=none) -&gt; none perspective camera in model coordinates, with vertical fov in degrees."><div class="k">class</div><h3><code>render.RenderCamera(eye: tuple[float, float, float], target: tuple[float, float, float], up: tuple[float, float, float]=(0.0, 0.0, 1.0), fov_deg: float=45.0, near: float | None=None, far: float | None=None) -&gt; None</code></h3><p>Perspective camera in model coordinates, with vertical FOV in degrees.</p>
 <h4>Properties</h4><ul>

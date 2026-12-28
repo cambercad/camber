@@ -289,6 +289,30 @@ def convex_hull(points, *, working_volume=None, slices=None):
     return loops[0]
 
 
+def xy_footprint(*bodies):
+    """Return the union of tessellated bodies projected along Z onto XY.
+
+    Each body is a ``Solid``, ``Surface``, or ``(vertices, triangles)`` pair
+    like the result of ``Solid.mesh()``. Positions are in model coordinates.
+    The result is a tuple of closed contours of ``(x, y)`` pairs, without a
+    closing duplicate. Outer contours are counterclockwise and holes are
+    clockwise. Faces that project to a line or point contribute no area.
+    """
+    projected = {}
+    for body in bodies:
+        vertices, triangles = body.mesh() if callable(getattr(body, "mesh", None)) else body
+        points = [vec2(*_xyz(point)[:2]) for point in vertices]
+        for i, j, k in triangles:
+            a, b, c = points[i], points[j], points[k]
+            if (b.x - a.x) * (c.y - a.y) != (b.y - a.y) * (c.x - a.x):
+                key = tuple(sorted((p.x, p.y) for p in (a, b, c)))
+                projected.setdefault(key, (a, b, c))
+    if not projected:
+        return ()
+    packed = _require(_G(), "xy_footprint")(_pack_loops2(projected.values()))
+    return tuple(tuple((p.x, p.y) for p in loop) for loop in _unpack_loops2(packed))
+
+
 def tessellate_bezier(controls, *, max_deviation=0.01):
     """Adaptive polyline for a 2D Bezier given control points."""
     packed = _require(_G(), "tessellate_bezier")(_pack_points2(controls), float(max_deviation))

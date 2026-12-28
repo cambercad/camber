@@ -98,15 +98,21 @@ setup(
     packages=find_packages(),
     python_requires=">=3.10",
     install_requires=["cffi"],
-    extras_require={{"view": ["pyglet>=3.0.dev11,<4", "numpy"]}},
+    extras_require={{
+        "view": ["pyglet>=2.1,<3", "numpy"],
+        "pathtracing": ["warp-optix[pathtracing]>=0.4,<0.5"],
+    }},
     author="cambercad",
     author_email="cambercad@proton.me",
     description={summary!r},
     long_description={readme!r},
     long_description_content_type="text/markdown",
+    license="Apache-2.0",
+    license_files=["LICENSE", "Boost-Software-License-1.0-Clipper.txt"],
     include_package_data=True,
     zip_safe=False,
     package_data={{
+        "camber.render._warp_materials": ["LICENSE.txt", "UPSTREAM.md"],
         "_camber_native.__dotwrap_generated": [
             "*.dll",
             "*.so",
@@ -251,6 +257,10 @@ def patch(pkg: Path, readme_path: Path, version: str) -> None:
     _fix_null_objects(gen_dir / "main.py")
     _remove_cpython_extension(pkg, gen_dir)
 
+    repo = readme_path.parent
+    shutil.copyfile(repo / "LICENSE", pkg / "LICENSE")
+    clipper_license = "Boost-Software-License-1.0-Clipper.txt"
+    shutil.copyfile(repo / "third_party" / clipper_license, pkg / clipper_license)
     readme = _pypi_readme(readme_path.read_text(encoding="utf-8"))
     (pkg / "setup.py").write_text(
         SETUP_TEMPLATE.format(

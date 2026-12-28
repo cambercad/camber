@@ -71,6 +71,34 @@ class RenderCaptureTests(unittest.TestCase):
         self.assertEqual(b"\x89PNG\r\n\x1a\n", header[:8])
         self.assertEqual((128, 96), struct.unpack(">II", header[16:24]))
 
+    def test_hiding_middle_part_preserves_disjoint_indexed_draw_ranges(self):
+        import numpy as np
+        from camber.host import Viewer
+
+        scene = DisplayScene()
+        scene.patches = [
+            {"name": name + ":face", "vertices": [(x-0.8, -0.8, 0), (x+0.8, -0.8, 0),
+                                                 (x+0.8, 0.8, 0), (x-0.8, 0.8, 0)],
+             "faces": [(0, 1, 2), (0, 2, 3)]}
+            for name, x in (("left", -2.4), ("middle", 0), ("right", 2.4))
+        ]
+        viewer = Viewer(visible=False, size=(240, 120))
+        try:
+            viewer.set_solid(pack_scene(scene))
+            viewer.look_at_dir((0, 0, 10), (0, 0, 0), (0, 1, 0))
+            viewer.camera.ortho = True
+            viewer.camera.zoom = 2
+            before = viewer.capture_rgba()
+            viewer.set_hidden_parts({"middle"})
+            after = viewer.capture_rgba()
+        finally:
+            viewer.close()
+        changed = np.any(before != after, axis=-1)
+        width = changed.shape[1]
+        self.assertGreater(np.count_nonzero(changed[:, width//3:2*width//3]), 100)
+        self.assertFalse(changed[:, :width//3].any())
+        self.assertFalse(changed[:, 2*width//3:].any())
+
     def test_checkerboard_can_be_enabled_with_custom_colors(self):
         from unittest.mock import patch
         from camber.host import Viewer

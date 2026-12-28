@@ -1089,7 +1089,7 @@ class ViewerGuiTests(unittest.TestCase):
         self.assertEqual(labels[0][0][1], labels[1][0][1])
         self.assertTrue(all(args[4] == "center" for args in labels))
 
-    def test_constraint_label_matches_sketch_blue_at_half_size(self):
+    def test_constraint_label_has_blue_border_and_dark_text(self):
         from camber import sketch_ui
         from camber.sketch_constraints_viz import CONSTRAINT_COLOR
 
@@ -1101,9 +1101,11 @@ class ViewerGuiTests(unittest.TestCase):
         self.draw(v, panel)
         label = next(args for kind,args,_ in ui._foreground
                      if kind == "text" and args[2] == "PoC")
-        self.assertEqual(tuple(round(channel*255) for channel in CONSTRAINT_COLOR)+(255,),
-                         label[1])
-        self.assertLessEqual(label[3], 32)
+        border = tuple(round(channel*255) for channel in CONSTRAINT_COLOR) + (255,)
+        self.assertEqual(4, sum(kind == "line" and args[-2] == border
+                                for kind, args, _ in ui._foreground))
+        self.assertEqual((26, 26, 26, 255), label[1])
+        self.assertAlmostEqual(sketch_ui._label_font_size(ui), label[3])
 
     def test_camber_panels_use_native_theme_and_controls(self):
         from camber.view import _draw_assembly_panel, _draw_operations_panel

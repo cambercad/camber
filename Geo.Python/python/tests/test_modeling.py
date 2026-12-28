@@ -985,7 +985,7 @@ class ModelingViewerTests(unittest.TestCase):
         workspace = _Workspace.__new__(_Workspace)
         workspace.model = SimpleNamespace(dirty=False, path=Path("model.py"))
         workspace._switch_file = unittest.mock.Mock()
-        with patch("pyglet.window.dialog.FileOpenDialog") as factory:
+        with patch("camber.modeling.FileOpenDialog") as factory:
             workspace._file_dialog()
             dialog = factory.return_value
             dialog.open.assert_called_once()
@@ -993,6 +993,8 @@ class ModelingViewerTests(unittest.TestCase):
             chosen([])
             workspace._switch_file.assert_not_called()
             self.assertIsNone(workspace.dialog)
+            workspace._file_dialog()
+            chosen = dialog.push_handlers.call_args.kwargs["on_dialog_open"]
             chosen(["housing.py"])
             workspace._switch_file.assert_called_once_with(new=False,discard=False)
             self.assertEqual("housing.py",workspace.file_path)

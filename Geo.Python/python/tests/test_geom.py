@@ -14,6 +14,7 @@ from camber import (
     vec2,
     vec3,
     set_progress_log,
+    xy_footprint,
 )
 
 set_progress_log(False)
@@ -49,6 +50,29 @@ class GeomTests(unittest.TestCase):
     def test_convex_hull(self):
         hull = convex_hull([(0, 0), (1, 0), (0.5, 0.1), (1, 1), (0, 1)])
         self.assertEqual(4, len(hull))
+
+    def test_xy_footprint_unions_solids_across_heights(self):
+        part = Part((-1, -1, -1), (12, 8, 8), tolerance=0.001)
+        a = part.cuboid((0, 0, 0), (4, 1, 1), name="long")
+        b = part.cuboid((0, 0, 3), (1, 3, 4), name="return")
+        c = part.cuboid((6, 0, 0), (7, 1, 1), name="detached")
+        contours = xy_footprint(a, b, c)
+        self.assertEqual(len(contours), 2)
+        self.assertAlmostEqual(sum(map(signed_area, contours)), 7.0, places=4)
+        self.assertFalse(any(point_in_polygon(loop, (3, 2)) for loop in contours))
+
+    def test_xy_footprint_preserves_through_holes_and_ignores_edge_on_faces(self):
+        part = Part((-2, -2, -2), (6, 6, 6), tolerance=0.001)
+        box = part.cuboid((0, 0, 0), (4, 4, 1), name="box")
+        bore = part.cuboid((1, 1, -1), (3, 3, 3), name="bore")
+        ring = part.subtract(box, bore, name="ring")
+        edge_on = ([(0, 0, 0), (0, 8, 3), (0, 0, 6)], [(0, 1, 2)])
+        contours = xy_footprint(ring.mesh(), edge_on)
+        self.assertEqual(len(contours), 2)
+        outside, hole = sorted(map(signed_area, contours), reverse=True)
+        self.assertAlmostEqual(outside, 16.0, places=4)
+        self.assertAlmostEqual(hole, -4.0, places=4)
+        self.assertEqual(xy_footprint(edge_on), ())
 
     def test_working_volume_part_and_box(self):
         square = [(0, 0), (1, 0), (1, 1), (0, 1)]

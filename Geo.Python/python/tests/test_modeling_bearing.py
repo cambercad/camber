@@ -50,9 +50,11 @@ class BearingGuiWorkflowTests(unittest.TestCase):
                     def push_handlers(self, **handlers):
                         self.handlers = handlers
                     def open(self):
-                        for event, callback in self.handlers.items():
-                            callback(str(path) if event == "on_dialog_save" else [str(path)])
-                with patch("pyglet.window.dialog.FileSaveDialog", Dialog), patch("pyglet.window.dialog.FileOpenDialog", Dialog):
+                        if "on_dialog_save" in self.handlers:
+                            self.handlers["on_dialog_save"](str(path))
+                        else:
+                            self.handlers["on_dialog_open"]([str(path)])
+                with patch("camber.modeling.FileSaveDialog", Dialog), patch("camber.modeling.FileOpenDialog", Dialog):
                     if label == "Insert":
                         driver.click("Assembly##tab", panel="Model")
                     else:

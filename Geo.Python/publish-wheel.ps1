@@ -1,7 +1,7 @@
 param(
     [string]$Runtime = "win-x64",
     [string]$Configuration = "Release",
-    [string]$WheelVersion = "0.1.8"
+    [string]$WheelVersion = "0.1.10"
 )
 
 $ErrorActionPreference = "Stop"

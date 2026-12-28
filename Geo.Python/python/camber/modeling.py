@@ -13,6 +13,7 @@ import tempfile
 import textwrap
 
 from .feature_source import ModelDocument, _call
+from .file_dialog import FileOpenDialog, FileSaveDialog
 from .modeling_commands import CONSTRUCTORS, annotation_names, operations, is_angle_parameter
 from .modeling_references import is_reference, selection_expression
 
@@ -553,6 +554,7 @@ class _Workspace:
         self.operation_choice = "Part.sketch"
         self.picked = []
         self.status = ""
+        self.dialog = None
         self.feature_filter = ""
         self._feature_menu_id = None
         self._draft_baseline = None
@@ -616,6 +618,9 @@ class _Workspace:
             self._run_action(kind,value)
 
     def _queue_action(self, kind, value=None):
+        if getattr(self, "dialog", None) is not None:
+            self.status = "Dismiss the file picker before continuing"
+            return
         # Read all field editors before deciding whether this action loses edits.
         self._queued_action = (kind,value)
 
@@ -727,6 +732,9 @@ class _Workspace:
 
     def _on_close(self):
         from pyglet.event import EVENT_HANDLED
+        if getattr(self, "dialog", None) is not None:
+            self.status = "Dismiss the file picker before closing the model"
+            return EVENT_HANDLED
         if self.sketch_session is not None:
             if not self._sketch_close_requested:
                 self.ui.OpenMessageBox("Close sketch?",
@@ -2307,14 +2315,38 @@ class _Workspace:
             ui.EndRibbonColumn()
         ui.EndRibbonGroup()
 
+    def _open_native_dialog(self, dialog, event, selected):
+        if getattr(self, "dialog", None) is not None:
+            return
+        dialog.owner = getattr(getattr(self, "viewer", None), "window", None)
+
+        def finish(result):
+            if self.dialog is not dialog:
+                return
+            self.dialog = None
+            selected(result)
+
+        def failed(error):
+            if self.dialog is not dialog:
+                return
+            self.dialog = None
+            self.status = "Cannot open file picker: " + str(error)
+            self.form_build_error = self.status
+
+        self.dialog = dialog
+        try:
+            dialog.push_handlers(**{event: finish, "on_dialog_error": failed})
+            dialog.open()
+        except Exception as exc:
+            failed(exc)
+
     def _file_dialog(self, new=False, discard=False, assembly=False):
-        from pyglet.window.dialog import FileOpenDialog, FileSaveDialog
         if self.model.dirty and not discard:
             self.status = "Save the current model before opening another file"
             return
         options = dict(title="New assembly" if new and assembly else "New part" if new else "Open model", initial_dir=self.model.path.parent,
                        filetypes=[("Python models", "*.py")])
-        self.dialog = FileSaveDialog(default_ext=".py", initial_file="assembly.py" if assembly else "part.py", **options) if new else FileOpenDialog(**options)
+        dialog = FileSaveDialog(default_ext=".py", initial_file="assembly.py" if assembly else "part.py", **options) if new else FileOpenDialog(**options)
         def selected(paths):
             filename = paths if new else paths[0] if paths else ""
             if filename:
@@ -2323,20 +2355,15 @@ class _Workspace:
                     self._switch_file(new=new,discard=discard,assembly=True)
                 else:
                     self._switch_file(new=new,discard=discard)
-            self.dialog = None
-        self.dialog.push_handlers(**{"on_dialog_save" if new else "on_dialog_open": selected})
-        self.dialog.open()
+        self._open_native_dialog(dialog, "on_dialog_save" if new else "on_dialog_open", selected)
 
     def _component_dialog(self):
-        from pyglet.window.dialog import FileOpenDialog
-        self.dialog = FileOpenDialog(title="Insert saved part or assembly",initial_dir=self.model.path.parent,
-                                     filetypes=[("Python models","*.py")])
+        dialog = FileOpenDialog(title="Insert saved part or assembly", initial_dir=self.model.path.parent,
+                                filetypes=[("Python models", "*.py")])
         def selected(paths):
-            self.dialog = None
             if paths:
                 self._queue_action("insert_component",str(paths[0]))
-        self.dialog.push_handlers(on_dialog_open=selected)
-        self.dialog.open()
+        self._open_native_dialog(dialog, "on_dialog_open", selected)
 
     def _unique_name(self, stem, document=None):
         import re
@@ -2392,11 +2419,9 @@ class _Workspace:
             return False
 
     def _save_as_dialog(self):
-        from pyglet.window.dialog import FileSaveDialog
-        self.dialog = FileSaveDialog(title="Save model as",initial_dir=self.model.path.parent, initial_file=self.model.path.name,
-                                     filetypes=[("Python models","*.py")],default_ext=".py")
+        dialog = FileSaveDialog(title="Save model as", initial_dir=self.model.path.parent, initial_file=self.model.path.name,
+                                filetypes=[("Python models", "*.py")], default_ext=".py")
         def selected(path):
-            self.dialog = None
             if not path:
                 return
             target = Path(path).resolve()
@@ -2429,8 +2454,7 @@ class _Workspace:
                 self.status = "Saved "+target.name
             except (OSError,ValueError) as exc:
                 self.form_build_error = self.status = str(exc)
-        self.dialog.push_handlers(on_dialog_save=selected)
-        self.dialog.open()
+        self._open_native_dialog(dialog, "on_dialog_save", selected)
 
     def _ribbon(self):
         from . import modeling_icons as icons

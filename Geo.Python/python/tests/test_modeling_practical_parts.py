@@ -127,7 +127,7 @@ class PracticalPartGuiWorkflowTests(unittest.TestCase):
                     def __init__(self, **kwargs): pass
                     def push_handlers(self, **handlers): self.handlers=handlers
                     def open(self): self.handlers["on_dialog_open"]([str(path)])
-                with patch("pyglet.window.dialog.FileOpenDialog",Dialog):
+                with patch("camber.modeling.FileOpenDialog",Dialog):
                     d.click("File##tab",panel="Model")
                     d.click("Open",panel="Model")
                     d.frame()

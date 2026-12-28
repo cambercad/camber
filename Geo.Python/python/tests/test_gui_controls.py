@@ -254,6 +254,12 @@ class ControlRenderingTests(unittest.TestCase):
 
     def test_repeated_frames_keep_the_window_camera_and_gpu_buffers_stable(self):
         import warnings
+        from pyglet.math import Mat4, Vec3
+
+        self.draw()
+        expected = self.pixels()
+        self.window.projection = Mat4.orthogonal_projection(0, 100, 0, 100, -1, 1)
+        self.window.view = Mat4.from_translation(Vec3(100, 100, 0))
         projection, view = self.window.projection, self.window.view
         with warnings.catch_warnings(record=True) as records:
             warnings.simplefilter("always")
@@ -261,6 +267,7 @@ class ControlRenderingTests(unittest.TestCase):
                 self.draw()
         self.assertEqual(projection,self.window.projection)
         self.assertEqual(view,self.window.view)
+        self.assertEqual(expected, self.pixels())
         self.assertFalse(any("UniformBuffer" in str(r.message) or "RingBuffer" in str(r.message) for r in records))
 
     def setUp(self):
@@ -289,8 +296,8 @@ class ControlRenderingTests(unittest.TestCase):
     def pixels(self):
         import pyglet
 
-        image = pyglet.graphics.framebuffer.get_screenshot()
-        return image.get_bytes("RGBA", self.window.width*4)
+        image = pyglet.image.get_buffer_manager().get_color_buffer().get_image_data()
+        return bytes(image.get_bytes("RGBA", image.width*4))
 
     def test_child_scroll_keeps_footer_visible_and_clickable(self):
         def frame():
@@ -407,7 +414,8 @@ class ControlRenderingTests(unittest.TestCase):
         self.ui.on_mouse_motion(x+8, self.window.height-y-h//2, 1, 0)
         cursor = self.ui._cursors[self.window.CURSOR_TEXT]
         self.assertTrue(cursor.hw_drawable)
-        pixels = cursor.texture.get_bytes("RGBA", cursor.texture.width*4)
+        image = cursor.texture.get_image_data()
+        pixels = image.get_bytes("RGBA", image.width*4)
         rgba = set(zip(*[iter(pixels)]*4))
         self.assertIn((0, 0, 0, 255), rgba)
         self.assertIn((255, 255, 255, 255), rgba)

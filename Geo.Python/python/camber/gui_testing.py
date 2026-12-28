@@ -108,7 +108,14 @@ class GuiDriver:
         """Return a pyglet image and optionally save it; capture only this GUI."""
         import pyglet
         self.frame()
-        image = self.capture() if self.capture else pyglet.graphics.framebuffer.get_screenshot()
+        if self.capture:
+            image = self.capture()
+        else:
+            image = pyglet.image.get_buffer_manager().get_color_buffer().get_image_data()
+            # Pyglet can expose the raw GL readback as a ctypes array. Keep
+            # screenshot bytes directly comparable across captures.
+            image.set_bytes(image.format, image.pitch, bytes(image.get_bytes()))
         if path is not None:
-            image.save(str(path))
+            with open(path, "wb") as target:
+                image.save(str(path), file=target)
         return image

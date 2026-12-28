@@ -1,7 +1,7 @@
 """Lightweight OpenGL viewer (pyglet).
 
 Phong meshes, joined screen-space curves, point sprites, and depth-peeled
-transparency. Install: pip install "pyglet>=3.0.dev11,<4" numpy
+transparency. Install: pip install "pyglet>=2.1,<3" numpy
 """
 
 import json
@@ -1457,7 +1457,7 @@ def _import_gl(ui=True):
     except ImportError:
         raise ImportError(
             "The OpenGL viewer needs pyglet and numpy. Install with:\n"
-            '  pip install "pyglet>=3.0.dev11,<4" numpy'
+            '  pip install "cambercad[view]"'
         )
     return pyglet, np, UI
 

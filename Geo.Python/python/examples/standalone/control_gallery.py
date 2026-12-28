@@ -9,7 +9,7 @@ import sys
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
 
 import pyglet
-from pyglet.graphics.api import gl
+from pyglet import gl
 
 from camber.gui import UI, MenuItem
 

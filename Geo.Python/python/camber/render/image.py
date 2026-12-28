@@ -1,4 +1,4 @@
-"""Perspective stills using the optional OpenGL viewer."""
+"""Perspective stills using OpenGL or the optional headless path tracer."""
 
 from __future__ import annotations
 
@@ -20,10 +20,15 @@ def render_image(
     materials=None,
     skip_transmission=False,
     environment=None,
+    **backend_options,
 ):
     """Render a perspective PNG from a camera or shot mapping and return its path.
 
-    Requires ``cambercad[view]``. Pass a ``camber.render.RenderCamera``, a ``glview.Camera``, or a
+    The default OpenGL backend requires ``cambercad[view]``. For headless
+    OptiX, install ``cambercad[pathtracing]`` and use ``backend="pathtrace"``.
+    Backend options (for example ``samples=32``) go to :func:`get_backend`.
+    OptiX uses its own clip planes and renders solids without line overlays.
+    Pass a ``camber.render.RenderCamera``, a ``glview.Camera``, or a
     mapping with ``eye``, ``target``, and optional ``fov`` (degrees) and ``up``.
     ``size`` is (width, height) in pixels. Use a ``.png`` output path.
     """
@@ -33,11 +38,11 @@ def render_image(
     if environment is not None:
         scene.environment = environment
     cam = _coerce_camera(camera)
-    impl = get_backend(backend, size=size)
+    impl = get_backend(backend, size=size, **backend_options)
     try:
         impl.set_scene(scene)
         pixels = impl.render(cam, size=size)
-        _save_rgba(path, pixels)
+        _save_rgba(path, pixels, headless=impl.name == "pathtrace")
         return path
     finally:
         impl.close()
@@ -55,17 +60,19 @@ def render_cameras(
     skip_transmission=False,
     environment=None,
     far=None,
+    **backend_options,
 ):
     """Render named perspective shots to ``<stem>_<label>.png``.
 
     ``shots`` maps labels to the camera dictionaries accepted by
-    :func:`render_image`. Returns the first written path, or ``None`` if empty.
+    :func:`render_image`, including the same backend options. Returns the first
+    written path, or ``None`` if empty.
     """
     path = Path(path)
     scene = scene_from_obj(obj, colors=colors, materials=materials, skip_transmission=skip_transmission)
     if environment is not None:
         scene.environment = environment
-    impl = get_backend(backend, size=size)
+    impl = get_backend(backend, size=size, **backend_options)
     written = []
     try:
         impl.set_scene(scene)
@@ -76,7 +83,7 @@ def render_cameras(
             pixels = impl.render(cam, size=size)
             out = path.with_name(f"{path.stem}_{label}.png")
             out.parent.mkdir(parents=True, exist_ok=True)
-            _save_rgba(out, pixels)
+            _save_rgba(out, pixels, headless=impl.name == "pathtrace")
             written.append(out)
     finally:
         impl.close()
@@ -93,15 +100,21 @@ def _coerce_camera(camera) -> RenderCamera:
     return from_gl_camera(camera, require_perspective=True)
 
 
-def _save_rgba(path: Path, pixels) -> None:
+def _save_rgba(path: Path, pixels, *, headless=False) -> None:
     import numpy as np
-    from pyglet.image import ImageData
 
     arr = np.asarray(pixels)
     if arr.dtype != np.uint8:
         arr = np.clip(arr, 0, 255).astype(np.uint8)
     if arr.ndim != 3 or arr.shape[-1] not in (3, 4):
         raise ValueError("render_image expects an HxWx3 or HxWx4 image")
+    if headless:
+        from PIL import Image
+
+        Image.fromarray(arr).save(path, format="PNG")
+        return
+    from pyglet.image import ImageData
+
     height, width, channels = arr.shape
     mode = "RGBA" if channels == 4 else "RGB"
     image = ImageData(width, height, mode, arr.tobytes(), pitch=-width * channels)

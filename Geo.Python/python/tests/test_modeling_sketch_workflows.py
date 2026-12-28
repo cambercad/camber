@@ -39,7 +39,6 @@ class SketchWorkflowTests(unittest.TestCase):
             try:
                 driver.click("Create sketch", panel="Properties")
                 driver.click("Create sketch", panel="Properties")
-                driver.scroll(900, 600, -2)
                 draw("Rectangle", ((-25, -15), (25, 15)))
                 driver.click("Horizontal", panel="Model")
                 point(0, -15)
