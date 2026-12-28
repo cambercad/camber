@@ -493,6 +493,23 @@ public readonly struct FastBigInteger : IEquatable<FastBigInteger>, IComparable<
 
     private static FastBigInteger Multiply128(ulong x0, ulong x1, ulong y0, ulong y1, bool negative)
     {
+        UInt128 high = Multiply128Parts(x0, x1, y0, y1, out UInt128 low);
+        ulong z0 = (ulong)low;
+        ulong limb1 = (ulong)(low >> 64);
+        ulong low2 = (ulong)high;
+        ulong limb3 = (ulong)(high >> 64);
+        if (limb3 != 0) return new FastBigInteger([z0, limb1, low2, limb3], negative);
+        if (low2 != 0)
+        {
+            Span<ulong> three = stackalloc ulong[3] { z0, limb1, low2 };
+            return new FastBigInteger(three, negative);
+        }
+        return FromMagnitude(((UInt128)limb1 << 64) | z0, negative);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static UInt128 Multiply128Parts(ulong x0, ulong x1, ulong y0, ulong y1, out UInt128 low)
+    {
         ulong z1 = MultiplyLimb(x0, y0, out ulong z0);
         ulong c1 = MultiplyLimb(x0, y1, out ulong c0);
         ulong d1 = MultiplyLimb(x1, y0, out ulong d0);
@@ -503,14 +520,19 @@ public readonly struct FastBigInteger : IEquatable<FastBigInteger>, IComparable<
         if (limb1 < d0) carry++;
         UInt128 limb2 = (UInt128)c1 + d1 + e0 + carry;
         ulong limb3 = e1 + (ulong)(limb2 >> 64);
-        ulong low2 = (ulong)limb2;
-        if (limb3 != 0) return new FastBigInteger([z0, limb1, low2, limb3], negative);
-        if (low2 != 0)
-        {
-            Span<ulong> three = stackalloc ulong[3] { z0, limb1, low2 };
-            return new FastBigInteger(three, negative);
-        }
-        return FromMagnitude(((UInt128)limb1 << 64) | z0, negative);
+        low = ((UInt128)limb1 << 64) | z0;
+        return ((UInt128)limb3 << 64) | (ulong)limb2;
+    }
+
+    private static int CompareInlineProducts(in FastBigInteger a, in FastBigInteger b,
+        in FastBigInteger c, in FastBigInteger d)
+    {
+        UInt128 leftHigh = Multiply128Parts(a.wide ? a.wideLow : Magnitude(a.small),
+            a.wideHigh, b.wide ? b.wideLow : Magnitude(b.small), b.wideHigh, out UInt128 leftLow);
+        UInt128 rightHigh = Multiply128Parts(c.wide ? c.wideLow : Magnitude(c.small),
+            c.wideHigh, d.wide ? d.wideLow : Magnitude(d.small), d.wideHigh, out UInt128 rightLow);
+        int order = leftHigh.CompareTo(rightHigh);
+        return order != 0 ? order : leftLow.CompareTo(rightLow);
     }
 
     private static FastBigInteger MultiplySchoolbook(in FastBigInteger a, int na, in FastBigInteger b, int nb, bool negative)
@@ -544,19 +566,34 @@ public readonly struct FastBigInteger : IEquatable<FastBigInteger>, IComparable<
     }
 
     /// <summary>
-    /// Compares <c>a * b</c> with <c>c * d</c> exactly without materializing either product on the heap.
-    /// Rational comparison (cross multiplication) uses this.
+    /// Compares <c>a * b</c> with <c>c * d</c> exactly. Common operand sizes do not
+    /// require allocating either product. Rational comparison uses this.
     /// </summary>
     public static int CompareProducts(in FastBigInteger a, in FastBigInteger b, in FastBigInteger c, in FastBigInteger d)
     {
+        bool inline = a.limbs == null && b.limbs == null && c.limbs == null && d.limbs == null;
+        if (inline && (a.wideLow | a.wideHigh | b.wideLow | b.wideHigh |
+            c.wideLow | c.wideHigh | d.wideLow | d.wideHigh) == 0)
+        {
+            long leftHigh = Math.BigMul(a.small, b.small, out long leftLow);
+            long rightHigh = Math.BigMul(c.small, d.small, out long rightLow);
+            // The high words carry the sign. When they match, the low words are unsigned.
+            int comparison = leftHigh.CompareTo(rightHigh);
+            return comparison != 0 ? comparison : ((ulong)leftLow).CompareTo((ulong)rightLow);
+        }
+
         int leftSign = a.Sign * b.Sign, rightSign = c.Sign * d.Sign;
         if (leftSign != rightSign) return leftSign < rightSign ? -1 : 1;
         if (leftSign == 0) return 0;
+        if (inline)
+        {
+            int comparison = CompareInlineProducts(a, b, c, d);
+            return leftSign < 0 ? -comparison : comparison;
+        }
+
         int na = a.Length, nb = b.Length, nc = c.Length, nd = d.Length;
-        // Two-word operands multiply without allocation already; very large products are
-        // faster in the runtime's multiplication than in a schoolbook loop.
-        if (a.limbs == null && b.limbs == null && c.limbs == null && d.limbs == null
-            || na >= 12 && nb >= 12 || nc >= 12 && nd >= 12)
+        // Very large products are faster in the runtime's multiplication.
+        if (na >= 12 && nb >= 12 || nc >= 12 && nd >= 12)
             return (a * b).CompareTo(c * d);
 
         // A product of an x-bit and a y-bit value has x+y-1 or x+y bits.
