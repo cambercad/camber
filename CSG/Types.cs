@@ -681,7 +681,8 @@ namespace CSG
                     if (!destination.TryGetValue(key, out var list))
                         destination.Add(key, list = CsgScratch.RentPointList());
                     foreach (var parameter in cuts[i])
-                        list.Add(CsgScratch.PointOnRay(in segment.A, in bounds[i].direction, in parameter));
+                        list.Add(parameter == zero ? segment.A : parameter == one ? segment.B
+                            : CsgScratch.PointOnRay(in segment.A, in bounds[i].direction, in parameter));
                 }
             }
             finally
@@ -733,12 +734,25 @@ namespace CSG
                 CsgScratch.ReturnCutDict(localCuts[triangleIndex]);
                 localCuts[triangleIndex] = null;
             }
-            // Parameter splitting stays on this thread. A second parallel pass
-            // over the same triangles increased chamfer time, and point insertion
-            // has to stay ordered so NewPointCreator ids do not depend on scheduling.
-            // Triangles whose endpoint indices are already interned only read the
-            // shared cut table and write their own segment list, so they can split
-            // in parallel. The others may create point ids and stay ordered below.
+            // Exact points on a segment have the same lexicographic order as
+            // their parameters along the segment, up to reversal. Sort each
+            // shared list once before the parallel readers use it.
+            foreach (var list in sharedCuts.Values)
+            {
+                list.Sort(static (left, right) => ComparePoints(in left, in right));
+                int unique = 0;
+                for (int i = 0; i < list.Count; i++)
+                {
+                    var point = list[i];
+                    if (unique != 0 && point == list[unique - 1]) continue;
+                    var normalized = point;
+                    normalized.Simplify();
+                    list[unique++] = normalized;
+                }
+                list.RemoveRange(unique, list.Count - unique);
+            }
+
+            // Keep the fallback point-id insertion ordered.
             ParallelEx.ForLoadBalanced(0, triangleList.Count, triangleIndex =>
             {
                 if (cutsReady[triangleIndex])
@@ -779,37 +793,23 @@ namespace CSG
             var built = CsgScratch.RentPointPairList();
             foreach (var segment in triangle.insertedSegments)
             {
-                var direction = segment.B - segment.A;
-                long key = indicesReady
-                    ? Algorithms.Key(segment.IndexA, segment.IndexB)
-                    : Algorithms.Key(points.GetIndex(segment.A, out _), points.GetIndex(segment.B, out _));
-                if (direction == new Rat3Hybrid(0, 0, 0) || !sharedCuts.TryGetValue(key, out var locations))
+                int start = indicesReady ? segment.IndexA : points.GetIndex(segment.A, out _);
+                int end = indicesReady ? segment.IndexB : points.GetIndex(segment.B, out _);
+                if (start == end || !sharedCuts.TryGetValue(Algorithms.Key(start, end), out var locations))
                 {
                     built.Add(segment);
                     continue;
                 }
-                int axis = direction.X.Sign() != 0 ? 0 : direction.Y.Sign() != 0 ? 1 : 2;
-                var parameters = CsgScratch.RentRationalList();
-                try
+
+                if (ComparePoints(in segment.A, in segment.B) < 0)
                 {
-                    var segmentStart = segment.A[axis];
-                    var directionAxis = direction[axis];
-                    for (int k = 0; k < locations.Count; k++)
-                        parameters.Add((locations[k][axis] - segmentStart) / directionAxis);
-                    parameters.Sort((left, right) => left.CompareTo(right));
-                    for (int i = 1; i < parameters.Count; ++i)
-                    {
-                        var tPrev = parameters[i - 1];
-                        var tCurr = parameters[i];
-                        if (tCurr == tPrev) continue;
-                        built.Add(new PointPair(
-                            CsgScratch.PointOnRay(in segment.A, in direction, in tPrev),
-                            CsgScratch.PointOnRay(in segment.A, in direction, in tCurr)));
-                    }
+                    for (int i = 1; i < locations.Count; i++)
+                        built.Add(new PointPair(locations[i - 1], locations[i]));
                 }
-                finally
+                else
                 {
-                    CsgScratch.ReturnRationalList(parameters);
+                    for (int i = locations.Count - 1; i > 0; i--)
+                        built.Add(new PointPair(locations[i], locations[i - 1]));
                 }
             }
             return built;
