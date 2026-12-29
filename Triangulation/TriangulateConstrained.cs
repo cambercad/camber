@@ -58,9 +58,16 @@ namespace GeoCore
                     var start = arithmetic.Get(points[edge.X], axis);
                     var end = arithmetic.Get(points[edge.Y], axis);
                     int direction = arithmetic.Compare(end, start);
+                    var edgeBounds = typeof(Arithmetic) == typeof(Rat2HybridArithmetic)
+                        ? TriangulationHelper<Arithmetic, Vec, Scalar>.BoundsForSegment(
+                            ctx.PointBounds[edge.X], ctx.PointBounds[edge.Y])
+                        : default;
                     foreach (int vertex in vertices)
                     {
                         if (vertex == edge.X || vertex == edge.Y) continue;
+                        // Cached rational bounds contain the point exactly.
+                        if (typeof(Arithmetic) == typeof(Rat2HybridArithmetic) &&
+                            !edgeBounds.OverlapOrTouch(ctx.PointBounds[vertex])) continue;
                         var value = arithmetic.Get(points[vertex], axis);
                         if (arithmetic.Compare(value, start) * direction <= 0 ||
                             arithmetic.Compare(value, end) * direction >= 0) continue;
@@ -562,17 +569,22 @@ namespace GeoCore
                 return false; //Cheap early out to improve the performance
 
             var t = ctx.Triangles[triIndex];
-            var points = ctx.Points;
-            var arithmetic = ctx.GetArithmetic();
+            return EdgeViolatesConstraint(t.A, t.B, constraint, constraintBox) ||
+                EdgeViolatesConstraint(t.B, t.C, constraint, constraintBox) ||
+                EdgeViolatesConstraint(t.C, t.A, constraint, constraintBox);
+        }
 
-            if (TriangulationHelper<Arithmetic, Vec, Scalar>.SegmentsIntersect(arithmetic, points, t.A, t.B, constraint))
-                return true;
-            if (TriangulationHelper<Arithmetic, Vec, Scalar>.SegmentsIntersect(arithmetic, points, t.B, t.C, constraint))
-                return true;
-            if (TriangulationHelper<Arithmetic, Vec, Scalar>.SegmentsIntersect(arithmetic, points, t.C, t.A, constraint))
-                return true;
+        private bool EdgeViolatesConstraint(int a, int b, Int2 constraint, in Box2D constraintBox)
+        {
+            if (typeof(Arithmetic) == typeof(Rat2HybridArithmetic))
+            {
+                var edgeBounds = TriangulationHelper<Arithmetic, Vec, Scalar>.BoundsForSegment(
+                    ctx.PointBounds[a], ctx.PointBounds[b]);
+                if (!edgeBounds.OverlapOrTouch(constraintBox)) return false;
+            }
 
-            return false;
+            return TriangulationHelper<Arithmetic, Vec, Scalar>.SegmentsIntersect(
+                ctx.GetArithmetic(), ctx.Points, a, b, constraint);
         }
 
         public bool IntervalOverlapOrTouch(Scalar startA, Scalar endA, Scalar startB, Scalar endB)

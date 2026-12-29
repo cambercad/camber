@@ -33,6 +33,41 @@ public class ExactTriangulationBoundsTests
         Assert.Equal(0,area.CompareTo((high-low)*new BigRationalHybrid(6)));
     }
 
+    [Fact]
+    public void ConstraintInRationalSliverStillSplitsAtAnExactCollinearVertex()
+    {
+        var x = new BigRationalHybrid(1, 3);
+        var tiny = new BigRationalHybrid(1, BigInteger.Pow(10, 400));
+        var zero = BigRationalHybrid.Zero;
+        var one = BigRationalHybrid.One;
+        var two = new BigRationalHybrid(2);
+        var points = new List<Rat2Hybrid>
+        {
+            new(x - tiny, zero), new(x + tiny, zero),
+            new(x + tiny, two), new(x - tiny, two),
+            new(x, one)
+        };
+        for (int i = 0; i < points.Count; i++)
+        {
+            var point = points[i];
+            point.Simplify();
+            points[i] = point;
+        }
+
+        var triangles = Triangulator.TriangulatePolygon(
+            points, new List<int> { 0, 1, 2, 3 }, new List<Int2> { new(0, 2) }, new List<int> { 4 });
+        var edges = triangles.SelectMany(triangle => new[]
+        {
+            Algorithms.Key(triangle.A, triangle.B),
+            Algorithms.Key(triangle.B, triangle.C),
+            Algorithms.Key(triangle.C, triangle.A)
+        }).ToHashSet();
+
+        Assert.Contains(Algorithms.Key(0, 4), edges);
+        Assert.Contains(Algorithms.Key(4, 2), edges);
+        Assert.DoesNotContain(Algorithms.Key(0, 2), edges);
+    }
+
     [Theory]
     [InlineData(1,3)]
     [InlineData(-1,3)]
